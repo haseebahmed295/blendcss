@@ -3,7 +3,7 @@ id = "blendcss"
 version = "1.0.0"
 name = "BlendCSS"
 tagline = "Hardware-accelerated HTML & CSS UI framework for Blender N-Panels"
-maintainer = "Your Name"
+maintainer = "haseebahamed295"
 type = "add-on"
 
 blender_version_min = "4.2.0"
