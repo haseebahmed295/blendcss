@@ -7,7 +7,7 @@
 [![Blender](https://img.shields.io/badge/Blender-4.2%20%7C%205.0%20%7C%205.2+-orange?logo=blender)](https://www.blender.org/)
 [![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.13-blue?logo=python)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Linux%20x64-lightgrey?logo=linux)]()
-[![License](https://img.shields.io/badge/License-MIT-brightgreen)]()
+[![License](https://img.shields.io/badge/License-GPLv3-blue)](https://www.gnu.org/licenses/gpl-3.0)
 
 **BlendCSS** is a drop-in UI framework for Blender addon developers. Design responsive N-Panel interfaces with Flexbox, gradients, shadows, vector SVG icons, and live previews — all rendered natively on Blender's GPU and automatically synced with the user's Blender Dark or Light theme.
 
@@ -130,4 +130,4 @@ Enable your addon in Blender, press **`N`** in the 3D Viewport, and open **My Ta
 
 Want to contribute, report a bug, or build native binaries from source? See [**CONTRIBUTING.md**](CONTRIBUTING.md).
 
-BlendCSS is released under the **MIT License**.
+BlendCSS is released under the **GNU General Public License v3.0 (GPL-3.0-or-later)**.

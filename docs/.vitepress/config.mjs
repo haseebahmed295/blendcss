@@ -80,7 +80,7 @@ export default defineConfig({
     ],
 
     footer: {
-      message: 'Released under the MIT License.',
+      message: 'Released under the GNU GPL v3.0 License.',
       copyright: 'blendcss — GPU HTML & CSS UI Framework for Blender',
     },
   },

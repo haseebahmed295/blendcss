@@ -4,6 +4,7 @@ __pycache__/
 *$py.class
 .vscode/
 *.log
+scratch/
 
 # Virtual environments / local runtimes
 runtime/
