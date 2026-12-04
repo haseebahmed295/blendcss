@@ -119,6 +119,7 @@ class UICssDocument(UIElement):
     _TEXTURES_GEN = -1
     _ACTIVE_BLENDER_CURSOR = None
     _ACTIVE_CURSOR_WINDOW = None
+    _ACTIVE_CURSOR_OWNER = None
     MAX_OFFSCREEN_DIM = 4096
 
     _PX_UNIT_RE = re.compile(r'(?<=[:\s,(])(-?(?:\d+(?:\.\d+)?|\.\d+))px\b')
@@ -248,8 +249,8 @@ class UICssDocument(UIElement):
                 self._commit_inline_edit()
             except Exception:
                 pass
-        if UICssDocument._ACTIVE_BLENDER_CURSOR is not None:
-            self.restore_cursor()
+        if UICssDocument._ACTIVE_CURSOR_OWNER is self:
+            self.restore_cursor(owner=self)
         self.bindings.clear()
         self._reactive_bindings.clear()
         self._hidden_displays.clear()
@@ -1413,17 +1414,21 @@ class UICssDocument(UIElement):
             self._needs_update = True
 
     @classmethod
-    def _set_blender_cursor(cls, blender_cursor, window=None):
+    def _set_blender_cursor(cls, blender_cursor, window=None, owner=None):
         """Applies or restores Blender's modal cursor only on actual state transitions."""
         win = window if window is not None else getattr(bpy.context, "window", None)
         if blender_cursor is None:
             if cls._ACTIVE_BLENDER_CURSOR is None:
+                return
+            # Prevent unhovered sibling panels or other GpuManagers from clearing another document's cursor
+            if owner is not None and cls._ACTIVE_CURSOR_OWNER is not None and cls._ACTIVE_CURSOR_OWNER is not owner:
                 return
             restore_win = window if window is not None else (
                 cls._ACTIVE_CURSOR_WINDOW if cls._ACTIVE_CURSOR_WINDOW is not None else win
             )
             cls._ACTIVE_BLENDER_CURSOR = None
             cls._ACTIVE_CURSOR_WINDOW = None
+            cls._ACTIVE_CURSOR_OWNER = None
             if restore_win is not None:
                 try:
                     restore_win.cursor_modal_restore()
@@ -1432,6 +1437,8 @@ class UICssDocument(UIElement):
             return
 
         if blender_cursor == cls._ACTIVE_BLENDER_CURSOR and win is cls._ACTIVE_CURSOR_WINDOW:
+            if owner is not None:
+                cls._ACTIVE_CURSOR_OWNER = owner
             return
         if (
             cls._ACTIVE_BLENDER_CURSOR is not None
@@ -1444,6 +1451,7 @@ class UICssDocument(UIElement):
                 pass
         cls._ACTIVE_BLENDER_CURSOR = blender_cursor
         cls._ACTIVE_CURSOR_WINDOW = win
+        cls._ACTIVE_CURSOR_OWNER = owner
         if win is not None:
             try:
                 win.cursor_modal_set(blender_cursor)
@@ -1451,9 +1459,9 @@ class UICssDocument(UIElement):
                 pass
 
     @classmethod
-    def restore_cursor(cls, window=None):
-        """Safely restores Blender's default cursor if currently overridden."""
-        cls._set_blender_cursor(None, window=window)
+    def restore_cursor(cls, window=None, owner=None):
+        """Safely restores Blender's default cursor if currently overridden by `owner` (or globally if None)."""
+        cls._set_blender_cursor(None, window=window, owner=owner)
 
     def _sync_cursor(self, window=None):
         """Reads the active CSS cursor from RmlUi and forwards it to Blender."""
@@ -1462,18 +1470,18 @@ class UICssDocument(UIElement):
         if not hasattr(self._context, "get_mouse_cursor"):
             return
         css_cursor = self._context.get_mouse_cursor()
-        self._set_blender_cursor(map_css_cursor(css_cursor), window=window)
+        self._set_blender_cursor(map_css_cursor(css_cursor), window=window, owner=self)
 
     def on_mouse_leave(self, window=None) -> bool:
         """Clears hover/pressed state, notifies RmlUi MouseLeave, and restores cursor."""
-        if (
-            not self.hovered
-            and not self.pressed
-            and UICssDocument._ACTIVE_BLENDER_CURSOR is None
-        ):
+        owns_cursor = (
+            UICssDocument._ACTIVE_BLENDER_CURSOR is not None
+            and UICssDocument._ACTIVE_CURSOR_OWNER is self
+        )
+        if not self.hovered and not self.pressed and not owns_cursor:
             return False
 
-        was_active = self.hovered or self.pressed or (UICssDocument._ACTIVE_BLENDER_CURSOR is not None)
+        was_active = self.hovered or self.pressed or owns_cursor
         self.hovered = False
         self.pressed = False
 
@@ -1484,7 +1492,8 @@ class UICssDocument(UIElement):
             self._last_frame_sig = self._current_frame_signature()
             self.tag_update()
 
-        self.restore_cursor(window=window)
+        if owns_cursor:
+            self.restore_cursor(window=window, owner=self)
         return bool(was_active)
 
     def _commit_inline_edit(self):
@@ -1508,7 +1517,7 @@ class UICssDocument(UIElement):
         if self.hovered:
             self._sync_cursor()
         else:
-            self.restore_cursor()
+            self.restore_cursor(owner=self)
         self.tag_update()
 
     def _cancel_inline_edit(self):
@@ -1526,7 +1535,7 @@ class UICssDocument(UIElement):
         if self.hovered:
             self._sync_cursor()
         else:
-            self.restore_cursor()
+            self.restore_cursor(owner=self)
         self.tag_update()
 
     def commit_edit(self):
@@ -1557,7 +1566,7 @@ class UICssDocument(UIElement):
                 total_dx = abs(mouse_x - self._scrub_start_mouse[0])
                 if not self._scrub_has_dragged and total_dx >= 3.0 * self._dp_ratio:
                     self._scrub_has_dragged = True
-                    self._set_blender_cursor('SCROLL_X', window=window)
+                    self._set_blender_cursor('SCROLL_X', window=window, owner=self)
 
                 if self._scrub_has_dragged and dx != 0:
                     step = self._scrub_binding.step
@@ -1603,7 +1612,7 @@ class UICssDocument(UIElement):
                     target_b = self._scrub_binding
                     self._scrub_binding = None
                     self._start_inline_edit(target_b)
-                    self._set_blender_cursor('TEXT', window=window)
+                    self._set_blender_cursor('TEXT', window=window, owner=self)
                     self.tag_update()
                     return True
 
