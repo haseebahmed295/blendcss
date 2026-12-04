@@ -119,6 +119,7 @@ class UICssDocument(UIElement):
     _TEXTURES_GEN = -1
     _ACTIVE_BLENDER_CURSOR = None
     _ACTIVE_CURSOR_WINDOW = None
+    _ACTIVE_CURSOR_WINDOW_PTR = 0
     _ACTIVE_CURSOR_OWNER = None
     MAX_OFFSCREEN_DIM = 4096
 
@@ -1413,10 +1414,20 @@ class UICssDocument(UIElement):
             elem.set_inner_rml(f'<span class="num-editing">{self._edit_buffer}|</span>')
             self._needs_update = True
 
+    @staticmethod
+    def _window_ptr(win) -> int:
+        if win is None:
+            return 0
+        try:
+            return int(win.as_pointer())
+        except Exception:
+            return id(win)
+
     @classmethod
     def _set_blender_cursor(cls, blender_cursor, window=None, owner=None):
         """Applies or restores Blender's modal cursor only on actual state transitions."""
         win = window if window is not None else getattr(bpy.context, "window", None)
+        win_ptr = cls._window_ptr(win)
         if blender_cursor is None:
             if cls._ACTIVE_BLENDER_CURSOR is None:
                 return
@@ -1424,10 +1435,11 @@ class UICssDocument(UIElement):
             if owner is not None and cls._ACTIVE_CURSOR_OWNER is not None and cls._ACTIVE_CURSOR_OWNER is not owner:
                 return
             restore_win = window if window is not None else (
-                cls._ACTIVE_CURSOR_WINDOW if cls._ACTIVE_CURSOR_WINDOW is not None else win
+                win if win is not None else cls._ACTIVE_CURSOR_WINDOW
             )
             cls._ACTIVE_BLENDER_CURSOR = None
             cls._ACTIVE_CURSOR_WINDOW = None
+            cls._ACTIVE_CURSOR_WINDOW_PTR = 0
             cls._ACTIVE_CURSOR_OWNER = None
             if restore_win is not None:
                 try:
@@ -1436,14 +1448,15 @@ class UICssDocument(UIElement):
                     pass
             return
 
-        if blender_cursor == cls._ACTIVE_BLENDER_CURSOR and win is cls._ACTIVE_CURSOR_WINDOW:
+        # Compare by native wmWindow pointer (bpy.context.window returns a new wrapper object each access)
+        if blender_cursor == cls._ACTIVE_BLENDER_CURSOR and win_ptr == cls._ACTIVE_CURSOR_WINDOW_PTR:
             if owner is not None:
                 cls._ACTIVE_CURSOR_OWNER = owner
             return
         if (
             cls._ACTIVE_BLENDER_CURSOR is not None
             and cls._ACTIVE_CURSOR_WINDOW is not None
-            and win is not cls._ACTIVE_CURSOR_WINDOW
+            and win_ptr != cls._ACTIVE_CURSOR_WINDOW_PTR
         ):
             try:
                 cls._ACTIVE_CURSOR_WINDOW.cursor_modal_restore()
@@ -1451,6 +1464,7 @@ class UICssDocument(UIElement):
                 pass
         cls._ACTIVE_BLENDER_CURSOR = blender_cursor
         cls._ACTIVE_CURSOR_WINDOW = win
+        cls._ACTIVE_CURSOR_WINDOW_PTR = win_ptr
         cls._ACTIVE_CURSOR_OWNER = owner
         if win is not None:
             try:
@@ -1561,7 +1575,7 @@ class UICssDocument(UIElement):
         # 1. Active Drag-Scrubbing Dispatch
         # ---------------------------------------------------------------------
         if self.is_dragging and self._scrub_binding:
-            if event.type == 'MOUSEMOVE':
+            if event.type in ('MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'):
                 dx = mouse_x - self._scrub_last_mouse[0]
                 total_dx = abs(mouse_x - self._scrub_start_mouse[0])
                 if not self._scrub_has_dragged and total_dx >= 3.0 * self._dp_ratio:
@@ -1619,7 +1633,7 @@ class UICssDocument(UIElement):
         # ---------------------------------------------------------------------
         # 2. General Mouse Handling & Binding Hit Detection
         # ---------------------------------------------------------------------
-        if event.type == 'MOUSEMOVE':
+        if event.type in ('MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'):
             if not is_inside:
                 if self.hovered or self.pressed:
                     return self.on_mouse_leave(window=window)

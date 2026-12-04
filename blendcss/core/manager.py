@@ -360,9 +360,9 @@ class GpuManager:
                 if event.type == 'MOUSEMOVE' and event.value == 'PRESS':
                     return "RUNNING_MODAL"
 
-            # Prevent Blender's UI region from resetting the OS cursor on MOUSEMOVE
+            # Prevent Blender's UI region from resetting the OS cursor on mouse movement
             # while a BlendCSS widget inside this canvas owns an active custom cursor.
-            if event.type == 'MOUSEMOVE' and inside_any_canvas:
+            if event.type in {'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'} and inside_any_canvas:
                 from ..widgets.css_document import UICssDocument
                 if UICssDocument._ACTIVE_BLENDER_CURSOR is not None:
                     return "RUNNING_MODAL"
