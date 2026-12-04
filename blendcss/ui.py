@@ -99,7 +99,7 @@ DEFAULT_UI_CSS = """
     font-size: 11px;
     font-weight: 600;
     text-align: center;
-    cursor: pointer;
+    cursor: default;
     box-sizing: border-box;
 }
 
@@ -257,7 +257,7 @@ DEFAULT_UI_CSS = """
     flex-direction: row;
     align-items: center;
     justify-content: flex-start;
-    cursor: pointer;
+    cursor: default;
     box-sizing: border-box;
 }
 
@@ -296,7 +296,7 @@ DEFAULT_UI_CSS = """
     text-align: center;
     color: var(--bl-text-muted);
     background-color: var(--bl-bg-tab);
-    cursor: pointer;
+    cursor: default;
     box-sizing: border-box;
 }
 
@@ -326,7 +326,7 @@ DEFAULT_UI_CSS = """
     color: var(--bl-text);
     background-color: var(--bl-bg-button);
     border: 1px var(--bl-border-subtle);
-    cursor: pointer;
+    cursor: default;
     box-sizing: border-box;
 }
 

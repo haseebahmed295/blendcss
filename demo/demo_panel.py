@@ -42,7 +42,7 @@ SHOWCASE_CSS = """
     background-color: var(--bl-accent);
     color: var(--bl-accent-text);
     font-weight: 700;
-    cursor: pointer;
+    cursor: default;
 }
 .tool-action:hover {
     background-color: var(--bl-accent-hover);

@@ -82,7 +82,7 @@ MATERIAL_CSS = """
     height: 24px;
     border-radius: 6px;
     border: 1px #ffffff30;
-    cursor: pointer;
+    cursor: default;
 }
 .swatch-active { border: 2px #ffffff; }
 .meter-label { font-size: 10px; color: var(--bl-text-muted); }
@@ -358,7 +358,7 @@ ASSET_CSS = """
     border: 1px var(--bl-border-subtle);
     gap: 5px;
     box-sizing: border-box;
-    cursor: pointer;
+    cursor: default;
 }
 .asset-tile-selected {
     border: 1px var(--bl-accent);
