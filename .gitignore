@@ -1,0 +1,42 @@
+# Python & IDE
+__pycache__/
+*.py[cod]
+*$py.class
+.vscode/
+*.log
+
+# Virtual environments / local runtimes
+runtime/
+cpp_bind/runtime/
+.venv/
+venv/
+
+# External third-party source trees (clone separately — see READMEs)
+blender-main/
+cpp_bind/Cpp_compile/blender-main/
+rmlui_engine/rmlui/
+rmlui_engine/freetype/
+rmlui_engine/deps/
+
+# Native C++ build artifacts
+rmlui_engine/build/
+rmlui_engine/build313/
+cpp_bind/Cpp_compile/build/
+*.obj
+*.o
+*.lib
+*.a
+*.exp
+*.pdb
+*.pch
+
+# Ignore stray/duplicate compiled extensions outside blendcss/binaries/
+*.pyd
+*.so
+!blendcss/binaries/*.pyd
+!blendcss/binaries/*.so
+
+# VitePress documentation build & dependencies
+docs/node_modules/
+docs/.vitepress/dist/
+docs/.vitepress/cache/

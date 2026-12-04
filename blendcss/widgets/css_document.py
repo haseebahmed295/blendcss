@@ -1,0 +1,2099 @@
+import os
+import re
+import html as _html_mod
+import inspect
+import math
+import bpy
+import gpu
+import mathutils
+import numpy as np
+from gpu_extras.batch import batch_for_shader
+from .base import UIElement
+from .binding import (
+    PropBinding,
+    ToggleBinding,
+    ChoiceBinding,
+    TextBinding,
+    OperatorBinding,
+    _merge_operator_props,
+    safe_eval_math,
+)
+from .css_shaders import CssEffectsState
+from .theme import BlenderTheme
+from ..core.rmlui_bridge import (
+    HAS_RMLUI,
+    rmlui_engine,
+    ensure_rmlui_initialised,
+    load_font,
+    get_loaded_font_families,
+    get_default_ui_font,
+    register_loaded_font_family,
+    get_init_generation,
+    register_image as _register_rml_image,
+    unregister_image as _unregister_rml_image,
+)
+from ..core.draw_utils import GpuDrawManager
+
+
+CSS_TO_BLENDER_CURSOR = {
+    "auto": None,
+    "default": None,
+    "pointer": "HAND_POINT",
+    "hand": "HAND_POINT",
+    "grab": "HAND",
+    "grabbing": "HAND_CLOSED",
+    "text": "TEXT",
+    "vertical-text": "TEXT",
+    "ew-resize": "SCROLL_X",
+    "col-resize": "SCROLL_X",
+    "e-resize": "SCROLL_X",
+    "w-resize": "SCROLL_X",
+    "ns-resize": "SCROLL_Y",
+    "row-resize": "SCROLL_Y",
+    "n-resize": "SCROLL_Y",
+    "s-resize": "SCROLL_Y",
+    "move": "SCROLL_XY",
+    "all-scroll": "SCROLL_XY",
+    "nesw-resize": "SCROLL_XY",
+    "nwse-resize": "SCROLL_XY",
+    "crosshair": "CROSSHAIR",
+    "cell": "CROSS",
+    "wait": "WAIT",
+    "progress": "WAIT",
+    "not-allowed": "STOP",
+    "no-drop": "STOP",
+    "copy": "COPY",
+    "zoom-in": "ZOOM_IN",
+    "zoom-out": "ZOOM_OUT",
+    "none": "NONE",
+}
+
+
+def map_css_cursor(css_cursor: str):
+    """Maps a CSS cursor string to a Blender window cursor enum, or None for default."""
+    if not css_cursor:
+        return None
+    for part in str(css_cursor).split(","):
+        token = part.strip().lower()
+        if not token or token.startswith("url("):
+            continue
+        if token in CSS_TO_BLENDER_CURSOR:
+            return CSS_TO_BLENDER_CURSOR[token]
+        return None
+    return None
+
+
+def _wrap_event_callback(callback):
+    """Adapts zero-required-arg Python callbacks (including `lambda x=i: ...`) to RmlUi listeners."""
+    if not callable(callback):
+        return callback
+    try:
+        sig = inspect.signature(callback)
+        accepts_required_pos = any(
+            p.kind == inspect.Parameter.VAR_POSITIONAL
+            or (
+                p.kind in (inspect.Parameter.POSITIONAL_ONLY, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+                and p.default is inspect.Parameter.empty
+            )
+            for p in sig.parameters.values()
+        )
+        if not accepts_required_pos:
+            return lambda _ev: callback()
+    except (ValueError, TypeError):
+        pass
+    return callback
+
+
+class UICssDocument(UIElement):
+    """
+    Hardware-accelerated HTML/CSS widget powered by RmlUi.
+    Renders modern web layouts (Flexbox, rounded corners, box shadows, gradients, hover states, fonts)
+    directly into Blender's N-Panel using single-pass SSAA, pixel-exact 1:1 FreeType text, and native HiDPI scaling.
+    """
+
+    _SHADER = None
+    _BLIT_SHADER = None
+    _DUMMY_TEXTURE = None
+    _CONTEXT_COUNTER = 0
+    _TEXTURES = {}
+    _TEXTURES_GEN = -1
+    _ACTIVE_BLENDER_CURSOR = None
+    _ACTIVE_CURSOR_WINDOW = None
+    MAX_OFFSCREEN_DIM = 4096
+
+    _PX_UNIT_RE = re.compile(r'(?<=[:\s,(])(-?(?:\d+(?:\.\d+)?|\.\d+))px\b')
+    _INLINE_STYLE_RE = re.compile(r'(\bstyle\s*=\s*)(["\'])(.*?)\2', re.IGNORECASE | re.DOTALL)
+    _STYLE_TAG_RE = re.compile(r'(<style\b[^>]*>)(.*?)(</style>)', re.IGNORECASE | re.DOTALL)
+    _GRADIENT_BG_RE = re.compile(
+        r'\bbackground(?:-image)?\s*:\s*(?=(?:repeating-)?(?:linear|radial|conic)-gradient\s*\()',
+        re.IGNORECASE,
+    )
+    _GRADIENT_VALUE_RE = re.compile(
+        r'^(?:repeating-)?(?:linear|radial|conic)-gradient\s*\(',
+        re.IGNORECASE,
+    )
+    _EXPLICIT_ROOT_ID_RE = re.compile(r'\bid\s*=\s*["\'](?:native_root|content_root|root|body)["\']')
+    _FONT_FACE_BLOCK_RE = re.compile(r'@font-face\s*\{([^}]*)\}', re.IGNORECASE | re.DOTALL)
+    _FONT_FAMILY_DECL_RE = re.compile(r'\bfont-family\s*:\s*([^;{}]+?)(?=\s*(?:;|}|$))', re.IGNORECASE)
+    _FONT_WEIGHT_DECL_RE = re.compile(r'\bfont-weight\s*:\s*([^;{}]+?)(?=\s*(?:;|}|$))', re.IGNORECASE)
+    _TEXT_SHADOW_DECL_RE = re.compile(r'\btext-shadow\s*:\s*([^;{}]+?)(?=\s*(?:;|}|$))', re.IGNORECASE)
+    _LENGTH_TOKEN_RE = re.compile(r'^-?(?:\d+(?:\.\d+)?|\.\d+)(?:px|dp|em|rem|%)?$', re.IGNORECASE)
+    _ROOT_SELECTOR_RE = re.compile(r'(?<![A-Za-z0-9_-]):root(?=\s*[{,.:#\[])')
+
+    _CSS_FONT_WEIGHT_KEYWORDS = {
+        "thin": "100",
+        "hairline": "100",
+        "extralight": "200",
+        "extra-light": "200",
+        "ultralight": "200",
+        "ultra-light": "200",
+        "light": "300",
+        "semilight": "350",
+        "regular": "400",
+        "medium": "500",
+        "semibold": "600",
+        "semi-bold": "600",
+        "demibold": "600",
+        "demi-bold": "600",
+        "extrabold": "800",
+        "extra-bold": "800",
+        "ultrabold": "800",
+        "ultra-bold": "800",
+        "black": "900",
+        "heavy": "900",
+    }
+
+    def __init__(
+        self,
+        rml: str = "",
+        rml_file: str = None,
+        css: str = "",
+        css_file: str = None,
+        x: int = 0,
+        y: int = 0,
+        width: int = 240,
+        height: int = 300,
+        auto_width: bool = True,
+        anti_aliasing: bool = True,
+        scale: float = 4.0,
+        hi_dpi: bool = True,
+        dp_ratio: float = None,
+        base_dir: str = None,
+        sync_theme: bool = True,
+        html: str = None,
+        html_file: str = None,
+        auto_height: bool = None,
+        space_type: str = "VIEW_3D",
+    ):
+        super().__init__(x=x, y=y, width=width, height=height)
+        self.auto_width = bool(auto_width)
+        self.auto_height = bool(auto_width) if auto_height is None else bool(auto_height)
+        self._space_type = str(space_type or "VIEW_3D")
+        self.anti_aliasing = anti_aliasing
+        self.scale = float(scale) if anti_aliasing else 1.0
+        self.hi_dpi = bool(hi_dpi)
+        self.dp_ratio = float(dp_ratio) if dp_ratio is not None else None
+        self._dp_ratio = 1.0
+        self.base_dir = base_dir
+        self.sync_theme_enabled = bool(sync_theme)
+        self._theme_sig = None
+        self._theme_overrides = {}
+        self.rml = rml if rml else (html or "")
+        self.rml_file = rml_file if rml_file else html_file
+        self.css = css
+        self.css_file = css_file
+        self.content_height = height
+        self.parent_height = height
+
+        self._context = None
+        self._document = None
+        self._is_ready = False
+        self._last_mouse_pos = (-1, -1)
+        self._needs_update = True
+        self._offscreen_fb = None
+        self._offscreen_tex = None
+        self._effective_scale = 1
+
+        # Reactive Data Bindings & Scrubbing/Editing State
+        self.bindings = {}
+        self._reactive_bindings = []
+        self._hidden_displays = {}
+        self._syncing_bindings = False
+        self._scrub_binding = None
+        self._pending_mousedown_binding = None
+        self._scrub_start_mouse = (0, 0)
+        self._scrub_last_mouse = (0, 0)
+        self._scrub_start_val = 0.0
+        self._scrub_has_dragged = False
+        self._edit_binding = None
+        self._edit_buffer = ""
+
+        self._last_vertex_bytes = b""
+        self._last_frame_sig = None
+        self._destroyed = False
+        self._effects = CssEffectsState()
+
+        UICssDocument._CONTEXT_COUNTER += 1
+        self._context_name = f"blendcss_rmlui_ctx_{UICssDocument._CONTEXT_COUNTER}"
+
+        self._init_rmlui()
+
+    def destroy(self):
+        """Releases RmlUi context, document, and offscreen buffer."""
+        if getattr(self, "_destroyed", False):
+            return
+        self._destroyed = True
+        if self._edit_binding:
+            try:
+                self._commit_inline_edit()
+            except Exception:
+                pass
+        if UICssDocument._ACTIVE_BLENDER_CURSOR is not None:
+            self.restore_cursor()
+        self.bindings.clear()
+        self._reactive_bindings.clear()
+        self._hidden_displays.clear()
+
+        if self._document and self._document.is_valid():
+            try:
+                self._document.close()
+            except Exception:
+                pass
+            self._document = None
+
+        if HAS_RMLUI and hasattr(rmlui_engine, "remove_context") and self._context_name:
+            try:
+                rmlui_engine.remove_context(self._context_name)
+            except Exception:
+                pass
+
+        self._offscreen_fb = None
+        self._offscreen_tex = None
+
+        self._last_vertex_bytes = b""
+        self._last_frame_sig = None
+        if hasattr(self, "_effects") and self._effects is not None:
+            self._effects.reset()
+        self._context = None
+        self._is_ready = False
+
+    def __del__(self):
+        try:
+            self.destroy()
+        except Exception:
+            pass
+
+    @classmethod
+    def get_shader(cls):
+        """Creates or returns cached GPUShader for RmlUi geometry."""
+        if cls._SHADER is None:
+            info = gpu.types.GPUShaderCreateInfo()
+            info.push_constant('MAT4', 'ModelViewProjectionMatrix')
+            info.push_constant('INT', 'useTexture')
+            info.sampler(0, 'FLOAT_2D', 'image')
+
+            info.vertex_in(0, 'VEC2', 'pos')
+            info.vertex_in(1, 'VEC2', 'texCoord')
+            info.vertex_in(2, 'VEC4', 'color')
+
+            stage = gpu.types.GPUStageInterfaceInfo('rmlui_shader_iface')
+            stage.smooth('VEC2', 'vTexCoord')
+            stage.smooth('VEC4', 'vColor')
+            info.vertex_out(stage)
+
+            info.vertex_source('''
+            void main() {
+                vTexCoord = texCoord;
+                vColor = color;
+                gl_Position = ModelViewProjectionMatrix * vec4(pos, 0.0, 1.0);
+            }
+            ''')
+
+            info.fragment_out(0, 'VEC4', 'FragColor')
+            info.fragment_source('''
+            void main() {
+                if (useTexture == 1) {
+                    FragColor = vColor * texture(image, vTexCoord);
+                } else {
+                    FragColor = vColor;
+                }
+            }
+            ''')
+            cls._SHADER = gpu.shader.create_from_info(info)
+        return cls._SHADER
+
+    @classmethod
+    def get_blit_shader(cls):
+        """Creates or returns cached GPUShader for exact SSAA box-resolve blitting."""
+        if cls._BLIT_SHADER is None:
+            info = gpu.types.GPUShaderCreateInfo()
+            info.push_constant('MAT4', 'ModelViewProjectionMatrix')
+            info.push_constant('VEC2', 'texelSize')
+            info.push_constant('INT', 'ssaaScale')
+            info.sampler(0, 'FLOAT_2D', 'image')
+
+            info.vertex_in(0, 'VEC2', 'pos')
+            info.vertex_in(1, 'VEC2', 'texCoord')
+
+            stage = gpu.types.GPUStageInterfaceInfo('rmlui_blit_iface')
+            stage.smooth('VEC2', 'vTexCoord')
+            info.vertex_out(stage)
+
+            info.vertex_source('''
+            void main() {
+                vTexCoord = texCoord;
+                gl_Position = ModelViewProjectionMatrix * vec4(pos, 0.0, 1.0);
+            }
+            ''')
+
+            info.fragment_out(0, 'VEC4', 'FragColor')
+            info.fragment_source('''
+            void main() {
+                if (ssaaScale <= 1 || ssaaScale == 2) {
+                    FragColor = texture(image, vTexCoord);
+                } else if (ssaaScale == 3) {
+                    vec4 c0 = texture(image, vTexCoord + vec2(-1.0, -1.0) * texelSize);
+                    vec4 c1 = texture(image, vTexCoord + vec2( 0.5, -1.0) * texelSize);
+                    vec4 c2 = texture(image, vTexCoord + vec2(-1.0,  0.5) * texelSize);
+                    vec4 c3 = texture(image, vTexCoord + vec2( 0.5,  0.5) * texelSize);
+                    FragColor = (c0 + 2.0 * c1 + 2.0 * c2 + 4.0 * c3) / 9.0;
+                } else {
+                    vec4 c0 = texture(image, vTexCoord + vec2(-1.0, -1.0) * texelSize);
+                    vec4 c1 = texture(image, vTexCoord + vec2( 1.0, -1.0) * texelSize);
+                    vec4 c2 = texture(image, vTexCoord + vec2(-1.0,  1.0) * texelSize);
+                    vec4 c3 = texture(image, vTexCoord + vec2( 1.0,  1.0) * texelSize);
+                    FragColor = (c0 + c1 + c2 + c3) * 0.25;
+                }
+            }
+            ''')
+            cls._BLIT_SHADER = gpu.shader.create_from_info(info)
+        return cls._BLIT_SHADER
+
+    @classmethod
+    def get_dummy_texture(cls):
+        """1x1 white fallback texture for untextured draw passes."""
+        if cls._DUMMY_TEXTURE is None:
+            buf = gpu.types.Buffer('FLOAT', 4, [1.0, 1.0, 1.0, 1.0])
+            cls._DUMMY_TEXTURE = gpu.types.GPUTexture((1, 1), format='RGBA8', data=buf)
+        return cls._DUMMY_TEXTURE
+
+    def _get_effective_scale(self) -> int:
+        """Returns the integer SSAA factor clamped to MAX_OFFSCREEN_DIM."""
+        if not self.anti_aliasing:
+            return 1
+        requested = max(1, min(4, int(round(self.scale))))
+        w = max(1, int(self.width))
+        h = max(1, int(self.height))
+        for candidate in (requested, 2, 1):
+            if candidate <= requested and w * candidate <= self.MAX_OFFSCREEN_DIM and h * candidate <= self.MAX_OFFSCREEN_DIM:
+                return candidate
+        return 1
+
+    def _ensure_offscreen(self):
+        """Ensures the offscreen texture and framebuffer match widget dimensions and SSAA scale."""
+        eff_scale = self._get_effective_scale()
+        doc_w = max(1, int(self.width))
+        doc_h = max(1, int(self.height))
+        target_w = doc_w * eff_scale
+        target_h = doc_h * eff_scale
+
+        if (
+            self._offscreen_fb is not None
+            and self._offscreen_tex is not None
+            and self._offscreen_tex.width == target_w
+            and self._offscreen_tex.height == target_h
+            and self._effective_scale == eff_scale
+        ):
+            return (self._offscreen_fb, self._offscreen_tex)
+
+        try:
+            tex = gpu.types.GPUTexture((target_w, target_h), format='RGBA8')
+            tex.filter_mode(eff_scale > 1)
+            tex.extend_mode('EXTEND')
+            fb = gpu.types.GPUFrameBuffer(color_slots=tex)
+            self._offscreen_tex = tex
+            self._offscreen_fb = fb
+            self._effective_scale = eff_scale
+            self._needs_update = True
+            return (fb, tex)
+        except Exception as e:
+            print(f"[blendcss] Failed to allocate offscreen framebuffer ({target_w}x{target_h}): {e}")
+            self._offscreen_fb = None
+            self._offscreen_tex = None
+            self._effective_scale = 1
+            return (None, None)
+
+    @classmethod
+    def _convert_css_px_to_dp(cls, css_text: str) -> str:
+        """Converts CSS length px units to RmlUi density-independent dp units."""
+        if not css_text:
+            return css_text
+        return cls._PX_UNIT_RE.sub(r'\1dp', css_text)
+
+    @classmethod
+    def _convert_value_px_to_dp(cls, value: str) -> str:
+        """Converts standalone CSS property values such as '12px' or '4px 8px' to dp."""
+        if not value:
+            return value
+        return cls._convert_css_px_to_dp(" " + str(value))[1:]
+
+    @classmethod
+    def _split_top_level(cls, text: str, sep: str = ","):
+        """Splits text on sep outside (...) and quotes."""
+        parts = []
+        buf = []
+        depth = 0
+        quote = None
+        for ch in text:
+            if quote:
+                buf.append(ch)
+                if ch == quote:
+                    quote = None
+            elif ch in ('"', "'"):
+                quote = ch
+                buf.append(ch)
+            elif ch == '(':
+                depth += 1
+                buf.append(ch)
+            elif ch == ')' and depth > 0:
+                depth -= 1
+                buf.append(ch)
+            elif ch == sep and depth == 0:
+                parts.append("".join(buf))
+                buf = []
+            else:
+                buf.append(ch)
+        if buf:
+            parts.append("".join(buf))
+        return parts
+
+    @classmethod
+    def _tokenize_ws_paren(cls, text: str):
+        """Tokenizes whitespace-separated CSS tokens while keeping func(...) calls intact."""
+        tokens = []
+        buf = []
+        depth = 0
+        quote = None
+        for ch in text.strip():
+            if quote:
+                buf.append(ch)
+                if ch == quote:
+                    quote = None
+            elif ch in ('"', "'"):
+                quote = ch
+                buf.append(ch)
+            elif ch == '(':
+                depth += 1
+                buf.append(ch)
+            elif ch == ')' and depth > 0:
+                depth -= 1
+                buf.append(ch)
+            elif ch.isspace() and depth == 0:
+                if buf:
+                    tokens.append("".join(buf))
+                    buf = []
+            else:
+                buf.append(ch)
+        if buf:
+            tokens.append("".join(buf))
+        return tokens
+
+    @classmethod
+    def _extract_font_face_blocks(cls, css_text: str, declared_families: set):
+        """Normalizes standard CSS @font-face blocks and protects them from px->dp/stack rewrites."""
+        blocks = []
+
+        def _repl_block(match):
+            body = match.group(1)
+            decls = cls._split_top_level(body, ";")
+            normalized_decls = []
+            for raw_decl in decls:
+                decl = raw_decl.strip()
+                if not decl or ":" not in decl:
+                    continue
+                prop, val = decl.split(":", 1)
+                prop_l = prop.strip().lower()
+                val_s = val.strip()
+
+                if prop_l == "font-family":
+                    fam_clean = val_s.strip().strip('"').strip("'").strip()
+                    if fam_clean:
+                        declared_families.add(fam_clean.lower())
+                        register_loaded_font_family(fam_clean)
+                        normalized_decls.append(f"font-family: {fam_clean}")
+                elif prop_l == "src":
+                    cleaned_srcs = []
+                    for entry in cls._split_top_level(val_s, ","):
+                        part = entry.strip()
+                        if not part or part.lower().startswith("local("):
+                            continue
+                        part = re.sub(r'\b(?:format|tech)\s*\([^)]*\)', '', part, flags=re.IGNORECASE).strip()
+                        url_m = re.match(r'^url\s*\((.*)\)$', part, re.IGNORECASE | re.DOTALL)
+                        if url_m:
+                            part = url_m.group(1).strip()
+                        part = part.strip().strip('"').strip("'").strip().replace("\\", "/")
+                        if part:
+                            cleaned_srcs.append(part)
+                    if cleaned_srcs:
+                        normalized_decls.append("src: " + ", ".join(cleaned_srcs))
+                elif prop_l == "font-weight":
+                    kw = val_s.lower()
+                    mapped = cls._CSS_FONT_WEIGHT_KEYWORDS.get(kw, val_s)
+                    normalized_decls.append(f"font-weight: {mapped}")
+                else:
+                    normalized_decls.append(f"{prop_l}: {val_s}")
+
+            token = f"/*__BLENDCSS_FF_{len(blocks)}__*/"
+            block_str = "@font-face {\n    " + ";\n    ".join(normalized_decls) + ";\n}" if normalized_decls else ""
+            blocks.append((token, block_str))
+            return token
+
+        out = cls._FONT_FACE_BLOCK_RE.sub(_repl_block, css_text)
+        return out, blocks
+
+    @classmethod
+    def _resolve_font_family_decls(cls, css_text: str, declared_families: set) -> str:
+        """Resolves CSS comma-separated font-family fallback stacks to the first loaded font family."""
+        available = set(get_loaded_font_families()) | set(declared_families)
+        default_font = get_default_ui_font()
+
+        def _repl(match):
+            raw_val = match.group(1).strip()
+            important = ""
+            if raw_val.lower().endswith("!important"):
+                important = " !important"
+                raw_val = raw_val[:-len("!important")].strip()
+
+            chosen = None
+            for part in cls._split_top_level(raw_val, ","):
+                cand = part.strip().strip('"').strip("'").strip()
+                if not cand:
+                    continue
+                if cand.lower() in available:
+                    chosen = cand
+                    break
+
+            if chosen is None:
+                chosen = default_font
+            return f"font-family: {chosen}{important}"
+
+        return cls._FONT_FAMILY_DECL_RE.sub(_repl, css_text)
+
+    @classmethod
+    def _normalize_font_weight_decls(cls, css_text: str) -> str:
+        """Normalizes extended CSS font-weight keywords (light, medium, semibold, etc.) to numbers."""
+        def _repl(match):
+            raw_val = match.group(1).strip()
+            important = ""
+            if raw_val.lower().endswith("!important"):
+                important = " !important"
+                raw_val = raw_val[:-len("!important")].strip()
+            mapped = cls._CSS_FONT_WEIGHT_KEYWORDS.get(raw_val.lower(), raw_val)
+            return f"font-weight: {mapped}{important}"
+
+        return cls._FONT_WEIGHT_DECL_RE.sub(_repl, css_text)
+
+    @classmethod
+    def _normalize_text_shadow_decls(cls, css_text: str) -> str:
+        """Translates standard CSS text-shadow into RmlUi font-effect shadow/glow."""
+        def _is_zero_len(tok: str) -> bool:
+            num_str = re.sub(r'[a-zA-Z%]+$', '', tok.strip())
+            try:
+                return abs(float(num_str)) < 1e-6
+            except ValueError:
+                return False
+
+        def _repl(match):
+            raw_val = match.group(1).strip()
+            important = ""
+            if raw_val.lower().endswith("!important"):
+                important = " !important"
+                raw_val = raw_val[:-len("!important")].strip()
+            if raw_val.lower() == "none":
+                return f"font-effect: none{important}"
+
+            first_shadow = cls._split_top_level(raw_val, ",")[0].strip()
+            tokens = cls._tokenize_ws_paren(first_shadow)
+            lengths = []
+            colors = []
+            for tok in tokens:
+                if cls._LENGTH_TOKEN_RE.match(tok):
+                    lengths.append(tok if re.search(r'[a-zA-Z%]$', tok) else ("0px" if _is_zero_len(tok) else f"{tok}px"))
+                else:
+                    colors.append(tok)
+
+            if len(lengths) < 2:
+                return match.group(0)
+
+            ox, oy = lengths[0], lengths[1]
+            blur = lengths[2] if len(lengths) >= 3 else "0px"
+            color = colors[0] if colors else "#000000cc"
+            if _is_zero_len(blur):
+                return f"font-effect: shadow({ox} {oy} {color}){important}"
+            return f"font-effect: glow(0px {blur} {ox} {oy} {color}){important}"
+
+        return cls._TEXT_SHADOW_DECL_RE.sub(_repl, css_text)
+
+    @classmethod
+    def _preprocess_css(cls, css_text: str, convert_px: bool, declared_families: set = None) -> str:
+        """Normalizes fonts, @font-face, font stacks, text-shadow, gradients, and px->dp units."""
+        if not css_text:
+            return css_text
+        families = declared_families if declared_families is not None else set()
+        out, ff_blocks = cls._extract_font_face_blocks(css_text, families)
+        out = cls._ROOT_SELECTOR_RE.sub("body", out)
+        out = cls._resolve_font_family_decls(out, families)
+        out = cls._normalize_font_weight_decls(out)
+        out = cls._normalize_text_shadow_decls(out)
+        out = cls._GRADIENT_BG_RE.sub("decorator: ", out)
+        if convert_px:
+            out = cls._convert_css_px_to_dp(out)
+        for token, block_str in ff_blocks:
+            out = out.replace(token, block_str)
+        return out
+
+    @classmethod
+    def _convert_rml_px_to_dp(cls, rml_text: str) -> str:
+        """Converts px units to dp strictly inside <style> blocks and inline style attributes."""
+        return cls._preprocess_rml(rml_text, convert_px=True)
+
+    @classmethod
+    def _preprocess_rml(cls, rml_text: str, convert_px: bool, declared_families: set = None) -> str:
+        """Preprocesses <style> blocks and inline style attributes cleanly."""
+        if not rml_text:
+            return rml_text
+        families = declared_families if declared_families is not None else set()
+        converted = cls._STYLE_TAG_RE.sub(
+            lambda m: m.group(1) + cls._preprocess_css(m.group(2), convert_px, declared_families=families) + m.group(3),
+            rml_text,
+        )
+        converted = cls._INLINE_STYLE_RE.sub(
+            lambda m: m.group(1) + m.group(2) + cls._preprocess_css(m.group(3), convert_px, declared_families=families) + m.group(2),
+            converted,
+        )
+        return converted
+
+    def _get_target_dp_ratio(self) -> float:
+        """Returns the target density-independent pixel ratio for this document."""
+        if not self.hi_dpi:
+            return 1.0
+        if self.dp_ratio is not None:
+            return max(0.5, float(self.dp_ratio))
+        return max(0.5, float(BlenderTheme.get_ui_scale()))
+
+    def _sync_dp_ratio(self) -> bool:
+        """Synchronizes RmlUi context dp_ratio with Blender's active UI scale."""
+        target = self._get_target_dp_ratio()
+        if abs(target - self._dp_ratio) > 1e-3:
+            prev_dp = max(0.5, self._dp_ratio)
+            self._dp_ratio = target
+            if self._context and self._context.is_valid():
+                if hasattr(self._context, "set_dp_ratio"):
+                    self._context.set_dp_ratio(target)
+                # Keep context dimensions proportional on live ui_scale changes before update_layout()
+                if self._document is not None:
+                    if not self.auto_width:
+                        self.width = max(40, int(round(self.base_width * target)))
+                    else:
+                        self.width = max(40, int(round(self.width * (target / prev_dp))))
+                    self.height = max(1, int(round(self.height * (target / prev_dp))))
+                    self._context.set_dimensions(int(self.width), int(self.height))
+            self._needs_update = True
+            return True
+        return False
+
+    def _init_rmlui(self):
+        if not HAS_RMLUI:
+            return
+
+        if not ensure_rmlui_initialised():
+            return
+
+        target_dp = self._get_target_dp_ratio()
+        init_w = max(1, int(round(self.base_width * target_dp)))
+        init_h = max(1, int(round(self.base_height * target_dp)))
+        self.width = init_w
+        self.height = init_h
+        self.content_height = init_h
+        self.parent_height = init_h
+
+        self._context = rmlui_engine.create_context(self._context_name, init_w, init_h)
+        self._sync_dp_ratio()
+        self.load_content(rml=self.rml, rml_file=self.rml_file, css=self.css, css_file=self.css_file)
+
+    def load_content(
+        self,
+        rml: str = "",
+        rml_file: str = None,
+        css: str = "",
+        css_file: str = None,
+        base_dir: str = None,
+        html: str = None,
+        html_file: str = None,
+    ):
+        """Loads or reloads HTML/RML content and CSS stylesheet."""
+        if not self._context or not self._context.is_valid():
+            return
+
+        if base_dir is not None:
+            self.base_dir = base_dir
+        effective_base_dir = self.base_dir
+
+        src_rml = rml if rml else (html or "")
+        src_rml_file = rml_file if rml_file else html_file
+
+        self.rml = src_rml
+        self.rml_file = src_rml_file
+        self.css = css or ""
+        self.css_file = css_file
+
+        # 1. Read files if provided
+        final_css = css or ""
+        if css_file and os.path.isfile(css_file):
+            with open(css_file, "r", encoding="utf-8") as f:
+                final_css += "\n" + f.read()
+
+        final_rml = src_rml
+        if src_rml_file and os.path.isfile(src_rml_file):
+            with open(src_rml_file, "r", encoding="utf-8") as f:
+                final_rml = f.read()
+
+        # 2. Automatically wrap plain HTML snippets with RmlUi structure if needed
+        wrapped_rml = self._wrap_rml(final_rml, final_css)
+
+        # 3. Clear old bindings and close previous document if replacing an existing one
+        if self._document and self._document.is_valid():
+            self.unbind_all()
+            self._hidden_displays.clear()
+            self._document.close()
+
+        # 4. Load into RmlUi with base URL for relative images/SVGs
+        if effective_base_dir:
+            base_url = os.path.abspath(effective_base_dir).replace("\\", "/").rstrip("/") + "/"
+        elif src_rml_file:
+            base_url = os.path.abspath(src_rml_file).replace("\\", "/")
+        else:
+            base_url = ""
+
+        self._document = self._context.load_document_from_string(wrapped_rml, base_url)
+        if self._document and self._document.is_valid():
+            self._document.show()
+            if self.sync_theme_enabled:
+                self.sync_theme(force=True)
+            self._is_ready = True
+            self.tag_update()
+
+    def set_theme_override(self, overrides: dict = None):
+        """Overrides specific --bl-* CSS theme custom properties (or pass None to clear)."""
+        if not overrides:
+            self._theme_overrides = {}
+        else:
+            cleaned = {}
+            for k, v in overrides.items():
+                key = str(k).strip()
+                if not key:
+                    continue
+                if not key.startswith("--"):
+                    key = f"--{key.lstrip('-')}"
+                cleaned[key] = str(v)
+            self._theme_overrides = cleaned
+        if self.sync_theme_enabled:
+            self.sync_theme(force=True)
+            self.tag_update()
+
+    def sync_theme(self, force: bool = False) -> bool:
+        """Synchronizes Blender's live theme variables (--bl-*) and dark/light media queries into RmlUi."""
+        if not self.sync_theme_enabled:
+            return False
+        if not self._context or not self._context.is_valid() or not self._document or not self._document.is_valid():
+            return False
+
+        sig = BlenderTheme.get_theme_signature(use_dp=self.hi_dpi, overrides=self._theme_overrides)
+        if not force and sig == self._theme_sig:
+            return False
+
+        is_dark = bool(sig[0])
+        css_vars = BlenderTheme.get_css_vars(use_dp=self.hi_dpi, overrides=self._theme_overrides)
+
+        if hasattr(self._document, "set_property"):
+            for k, v in css_vars.items():
+                self._document.set_property(k, v)
+        if hasattr(self._document, "set_class"):
+            self._document.set_class("bl-theme-dark", is_dark)
+            self._document.set_class("bl-theme-light", not is_dark)
+        if hasattr(self._context, "activate_theme"):
+            self._context.activate_theme("dark", is_dark)
+            self._context.activate_theme("light", not is_dark)
+
+        self._theme_sig = sig
+        self._needs_update = True
+        return True
+
+    def register_image(
+        self,
+        name: str,
+        source,
+        width: int = None,
+        height: int = None,
+        flip_y: bool = None,
+        premultiply: bool = True,
+    ) -> str:
+        """Registers or updates an in-memory image (bpy.types.Image, NumPy array, or RGBA bytes)."""
+        uri = _register_rml_image(
+            name=name,
+            source=source,
+            width=width,
+            height=height,
+            flip_y=flip_y,
+            premultiply=premultiply,
+        )
+        self.tag_update()
+        return uri
+
+    def unregister_image(self, name: str):
+        """Unregisters an in-memory image by name or blendcss:// URI."""
+        _unregister_rml_image(name)
+        self.tag_update()
+
+    def _wrap_rml(self, rml_body: str, css_styles: str) -> str:
+        """Wraps HTML body content into a valid RML document with Blender UI font defaults."""
+        if "<rml>" in rml_body or "<html" in rml_body:
+            return self._preprocess_rml(rml_body, convert_px=self.hi_dpi)
+
+        default_font = get_default_ui_font()
+        theme_var_decls = ""
+        default_text_color = "#f1f5f9"
+        if self.sync_theme_enabled:
+            vars_map = BlenderTheme.get_css_vars(use_dp=self.hi_dpi, overrides=self._theme_overrides)
+            theme_var_decls = "\n            ".join(f"{k}: {v};" for k, v in vars_map.items())
+            default_text_color = "var(--bl-text)"
+
+        default_css = f"""
+        body {{
+            {theme_var_decls}
+            font-family: {default_font};
+            font-size: 13px;
+            color: {default_text_color};
+            width: 100%;
+            height: 100%;
+            margin: 0px;
+            padding: 0px;
+            box-sizing: border-box;
+        }}
+        #__blendcss_root__ {{
+            display: flex;
+            flex-direction: column;
+            width: 100%;
+            margin: 0px;
+            padding: 0px;
+            box-sizing: border-box;
+        }}
+        .is-disabled {{
+            opacity: 0.45;
+            cursor: not-allowed;
+        }}
+        """
+        utility_css = """
+        .bl-hidden {
+            display: none;
+        }
+        """
+        declared_families = set()
+        combined_css = self._preprocess_css(
+            default_css + "\n" + (css_styles or "") + "\n" + utility_css,
+            convert_px=self.hi_dpi,
+            declared_families=declared_families,
+        )
+        body_content = self._preprocess_rml(
+            rml_body,
+            convert_px=self.hi_dpi,
+            declared_families=declared_families,
+        )
+        if self.auto_height and not self._EXPLICIT_ROOT_ID_RE.search(body_content):
+            body_content = f'<div id="__blendcss_root__">{body_content}</div>'
+
+        return f"""<rml>
+<head>
+    <style>
+        {combined_css}
+    </style>
+</head>
+<body>
+    {body_content}
+</body>
+</rml>"""
+
+    def tag_update(self):
+        """Tags document layout for re-computation and redraw."""
+        self._needs_update = True
+        GpuDrawManager.tag_redraw_all_3d_views()
+
+    def measure_content_height(self) -> float:
+        """Measures the actual document content height from RmlUi DOM tree."""
+        if not self._document or not self._document.is_valid():
+            return float(max(1, int(round(self.base_height * self._dp_ratio))))
+        self._sync_dp_ratio()
+        if self._needs_update and self._context and self._context.is_valid():
+            self._context.update()
+        root_ids = (
+            ("native_root", "content_root", "root", "body", "__blendcss_root__")
+            if self.auto_height
+            else ("native_root", "content_root", "root", "body")
+        )
+        for elem_id in root_ids:
+            elem = self._document.get_element_by_id(elem_id)
+            if elem and elem.is_valid():
+                h = float(elem.get_offset_height())
+                if h > 1.0:
+                    self.content_height = h
+                    return h
+        return float(max(1, int(round(self.base_height * self._dp_ratio))))
+
+    def get_total_height(self) -> float:
+        """Returns the stable requested content height to reserve space in Blender panel."""
+        return float(self.measure_content_height())
+
+    def update_layout(self, parent_width: int, parent_height: int):
+        """Called by blendcss Canvas to auto-scale width and anchor flush to panel top."""
+        dp_changed = self._sync_dp_ratio()
+        needs_resize = False
+
+        if self.auto_width and parent_width > 0:
+            target_w = max(40, int(parent_width))
+        else:
+            target_w = max(40, int(round(self.base_width * self._dp_ratio)))
+
+        if parent_height > 0:
+            self.parent_height = max(1, int(parent_height))
+
+        if target_w != self.width:
+            self.width = target_w
+            needs_resize = True
+            if self._context and self._context.is_valid():
+                self._context.set_dimensions(int(self.width), max(int(self.height), int(self.parent_height)))
+                self._needs_update = True
+
+        measured_h = int(math.ceil(self.measure_content_height()))
+        target_h = max(1, measured_h)
+        if target_h != self.height:
+            self.height = target_h
+            needs_resize = True
+
+        # Anchor flush to top of panel with 0 offset
+        self.x = 0
+        self.y = 0
+
+        if (needs_resize or dp_changed) and self._context and self._context.is_valid():
+            self._context.set_dimensions(int(self.width), int(self.height))
+            self._needs_update = True
+
+    def get_element_by_id(self, elem_id: str):
+        """Returns the RmlElement wrapper for the given DOM id."""
+        if not self._document or not self._document.is_valid():
+            return None
+        elem = self._document.get_element_by_id(elem_id)
+        return elem if (elem and elem.is_valid()) else None
+
+    def el(self, elem_id: str):
+        """Returns a live ElementHandle proxy (`handle.text`, `handle.visible`, `handle.style(...)`) for `elem_id`."""
+        from ..ui import ElementHandle
+        return ElementHandle(self, elem_id)
+
+    def __getitem__(self, elem_id: str):
+        return self.el(elem_id)
+
+    def on(self, elem_id: str, event_type: str, callback) -> bool:
+        """Convenience method to bind an event callback to a DOM element (supports 0-arg or 1-arg callbacks)."""
+        elem = self.get_element_by_id(elem_id)
+        if elem:
+            elem.add_event_listener(event_type, _wrap_event_callback(callback))
+            return True
+        return False
+
+    def set_text(self, elem_id: str, text) -> bool:
+        """Sets plain text inside a DOM element with HTML escaping and dirty-checking."""
+        elem = self.get_element_by_id(elem_id)
+        if not elem:
+            return False
+        escaped = _html_mod.escape("" if text is None else str(text), quote=False)
+        if elem.get_inner_rml() != escaped:
+            elem.set_inner_rml(escaped)
+            self.tag_update()
+        return True
+
+    def get_text(self, elem_id: str, default: str = "") -> str:
+        """Returns unescaped plain text inside a DOM element."""
+        elem = self.get_element_by_id(elem_id)
+        if not elem:
+            return default
+        raw = elem.get_inner_rml() or ""
+        if "<" in raw:
+            raw = re.sub(r'<[^>]+>', '', raw)
+        return _html_mod.unescape(raw)
+
+    def set_html(self, elem_id: str, html: str) -> bool:
+        """Sets raw HTML/RML markup inside a DOM element with px->dp preprocessing and dirty-checking."""
+        elem = self.get_element_by_id(elem_id)
+        if not elem:
+            return False
+        rml_str = "" if html is None else str(html)
+        if "style" in rml_str.lower():
+            rml_str = self._preprocess_rml(rml_str, convert_px=self.hi_dpi)
+        if elem.get_inner_rml() != rml_str:
+            elem.set_inner_rml(rml_str)
+            self.tag_update()
+        return True
+
+    def get_html(self, elem_id: str, default: str = "") -> str:
+        """Returns the inner RML/HTML markup of a DOM element."""
+        elem = self.get_element_by_id(elem_id)
+        if not elem:
+            return default
+        return elem.get_inner_rml()
+
+    def set_style(self, elem_id: str, prop=None, value=None, **styles) -> bool:
+        """Sets CSS style property/properties on a DOM element (supports dict and kwargs like background_color=...)."""
+        elem = self.get_element_by_id(elem_id)
+        if not elem:
+            return False
+
+        updates = {}
+        if isinstance(prop, dict):
+            updates.update(prop)
+        elif prop is not None:
+            updates[str(prop)] = value
+
+        for k, v in styles.items():
+            updates[str(k).replace("_", "-")] = v
+
+        if not updates:
+            return True
+
+        for raw_key, raw_val in updates.items():
+            prop_name = str(raw_key).strip()
+            if not prop_name:
+                continue
+            val_str = "" if raw_val is None else str(raw_val).strip()
+            if prop_name.lower() in ("background", "background-image") and self._GRADIENT_VALUE_RE.match(val_str):
+                prop_name = "decorator"
+            if self.hi_dpi and "px" in val_str:
+                val_str = self._convert_value_px_to_dp(val_str)
+            elem.set_property(prop_name, val_str)
+
+        self.tag_update()
+        return True
+
+    def set_attr(self, elem_id: str, name: str, value) -> bool:
+        """Sets an HTML attribute on a DOM element with dirty-checking."""
+        elem = self.get_element_by_id(elem_id)
+        if not elem:
+            return False
+        val_str = "" if value is None else str(value)
+        if elem.get_attribute(name) != val_str:
+            elem.set_attribute(name, val_str)
+            self.tag_update()
+        return True
+
+    def get_attr(self, elem_id: str, name: str, default: str = "") -> str:
+        """Reads an HTML attribute from a DOM element."""
+        elem = self.get_element_by_id(elem_id)
+        if not elem:
+            return default
+        val = elem.get_attribute(name)
+        return val if val != "" else default
+
+    def set_class(self, elem_id: str, class_name: str, activate: bool) -> bool:
+        """Adds or removes a CSS class from a DOM element (preserving class order and dirty-checking)."""
+        elem = self.get_element_by_id(elem_id)
+        if not elem:
+            return False
+        current = elem.get_attribute("class") or ""
+        classes = [c for c in current.split() if c]
+        changed = False
+        if activate:
+            if class_name not in classes:
+                classes.append(class_name)
+                changed = True
+        else:
+            if class_name in classes:
+                classes = [c for c in classes if c != class_name]
+                changed = True
+        if changed:
+            elem.set_attribute("class", " ".join(classes))
+            self.tag_update()
+        return True
+
+    def add_class(self, elem_id: str, class_name: str) -> bool:
+        """Adds a CSS class to a DOM element."""
+        return self.set_class(elem_id, class_name, True)
+
+    def remove_class(self, elem_id: str, class_name: str) -> bool:
+        """Removes a CSS class from a DOM element."""
+        return self.set_class(elem_id, class_name, False)
+
+    def toggle_class(self, elem_id: str, class_name: str) -> bool:
+        """Toggles a CSS class on a DOM element and returns its new active state."""
+        elem = self.get_element_by_id(elem_id)
+        if not elem:
+            return False
+        new_state = not self.is_class_set(elem_id, class_name)
+        self.set_class(elem_id, class_name, new_state)
+        return new_state
+
+    def is_class_set(self, elem_id: str, class_name: str) -> bool:
+        """Returns True if a DOM element has the specified CSS class."""
+        elem = self.get_element_by_id(elem_id)
+        if not elem:
+            return False
+        current = elem.get_attribute("class") or ""
+        return class_name in current.split()
+
+    def set_visible(self, elem_id: str, visible: bool, display: str = None) -> bool:
+        """Shows or hides a DOM element while remembering and restoring its prior CSS display mode."""
+        elem = self.get_element_by_id(elem_id)
+        if not elem:
+            return False
+        show_flag = bool(visible)
+        self.set_class(elem_id, "bl-hidden", not show_flag)
+        cur_disp = (elem.get_property("display") or "").strip().lower()
+        if not show_flag:
+            if elem_id not in self._hidden_displays and cur_disp != "none":
+                self._hidden_displays[elem_id] = cur_disp if cur_disp else "block"
+            if cur_disp != "none":
+                elem.set_property("display", "none")
+                self.tag_update()
+            return True
+
+        if display is not None:
+            target_disp = str(display).strip()
+            self._hidden_displays.pop(elem_id, None)
+        elif elem_id in self._hidden_displays:
+            target_disp = self._hidden_displays.pop(elem_id)
+        else:
+            target_disp = "block" if cur_disp == "none" else cur_disp
+
+        if target_disp and cur_disp != target_disp.lower():
+            elem.set_property("display", target_disp)
+            self.tag_update()
+        return True
+
+    def show(self, elem_id: str, display: str = None) -> bool:
+        """Shows a hidden DOM element, restoring its previous CSS display mode (or optional override)."""
+        return self.set_visible(elem_id, True, display=display)
+
+    def hide(self, elem_id: str) -> bool:
+        """Hides a DOM element (collapsing it from layout flow)."""
+        return self.set_visible(elem_id, False)
+
+    def bind_number(
+        self,
+        element_id: str,
+        target,
+        prop_name: str,
+        index: int = None,
+        hit_id: str = None,
+        unit: str = "",
+        step: float = 0.01,
+        min_val: float = None,
+        max_val: float = None,
+        precision: int = 2,
+        is_rotation: bool = False,
+        on_change=None,
+        formatter=None,
+    ) -> PropBinding:
+        """Binds a numeric object/RNA/dict property with two-way sync, drag-scrubbing, and math editing."""
+        b = PropBinding(
+            element_id=element_id,
+            target=target,
+            prop_name=prop_name,
+            index=index,
+            hit_id=hit_id,
+            unit=unit,
+            step=step,
+            min_val=min_val,
+            max_val=max_val,
+            precision=precision,
+            is_rotation=is_rotation,
+            on_change=on_change,
+            formatter=formatter,
+        )
+        self.bindings[element_id] = b
+        cur_val = b.get_value()
+        b._cached_val = cur_val
+        elem = self.get_element_by_id(element_id)
+        if elem and elem.is_valid():
+            elem.set_inner_rml(b.format_value(cur_val))
+            self.tag_update()
+
+        target_hit_id = hit_id or element_id
+        def _on_number_mousedown():
+            if self.bindings.get(element_id) is b:
+                self._pending_mousedown_binding = b
+        self.on(target_hit_id, "mousedown", _on_number_mousedown)
+        return b
+
+    def bind_prop(
+        self,
+        element_id: str,
+        target,
+        prop_name: str,
+        index: int = None,
+        hit_id: str = None,
+        unit: str = "",
+        step: float = 0.01,
+        min_val: float = None,
+        max_val: float = None,
+        precision: int = 2,
+        is_rotation: bool = False,
+        on_change=None,
+        formatter=None,
+    ) -> PropBinding:
+        """Alias for bind_number() (kept for backwards compatibility)."""
+        return self.bind_number(
+            element_id=element_id,
+            target=target,
+            prop_name=prop_name,
+            index=index,
+            hit_id=hit_id,
+            unit=unit,
+            step=step,
+            min_val=min_val,
+            max_val=max_val,
+            precision=precision,
+            is_rotation=is_rotation,
+            on_change=on_change,
+            formatter=formatter,
+        )
+
+    def bind_toggle(
+        self,
+        element_id: str,
+        target,
+        prop_name: str,
+        active_class: str = "active",
+        inactive_class: str = None,
+        hit_id: str = None,
+        on_change=None,
+    ) -> ToggleBinding:
+        """Binds a boolean object/RNA/dict property to a clickable toggle element via CSS class."""
+        b = ToggleBinding(
+            element_id=element_id,
+            target=target,
+            prop_name=prop_name,
+            active_class=active_class,
+            inactive_class=inactive_class,
+            hit_id=hit_id,
+            on_change=on_change,
+        )
+        b.attach(self)
+        self._reactive_bindings.append(b)
+        return b
+
+    def bind_choice(
+        self,
+        items,
+        target,
+        prop_name: str,
+        active_class: str = "active",
+        on_change=None,
+    ) -> ChoiceBinding:
+        """Binds an enum/tab/swatch selector group (dict or list of (elem_id, value)) to an object or dict."""
+        b = ChoiceBinding(
+            items=items,
+            target=target,
+            prop_name=prop_name,
+            active_class=active_class,
+            on_change=on_change,
+        )
+        b.attach(self)
+        self._reactive_bindings.append(b)
+        return b
+
+    def bind_text(
+        self,
+        element_id: str,
+        target,
+        prop_name: str = None,
+        default: str = "",
+        format_fn=None,
+        as_html: bool = False,
+    ) -> TextBinding:
+        """Binds a DOM element's text/HTML content to an object property, dict key, or callable."""
+        b = TextBinding(
+            element_id=element_id,
+            target=target,
+            prop_name=prop_name,
+            default=default,
+            format_fn=format_fn,
+            as_html=as_html,
+        )
+        b.attach(self)
+        self._reactive_bindings.append(b)
+        return b
+
+    def bind_operator(
+        self,
+        element_id: str,
+        operator,
+        *,
+        props=None,
+        exec_ctx: str = "INVOKE_DEFAULT",
+        undo: bool = True,
+        hit_id: str = None,
+        event: str = "click",
+        disabled_class: str = "is-disabled",
+        sync_poll: bool = True,
+        context_override="AUTO",
+        on_done=None,
+        on_error=None,
+        **op_kwargs,
+    ) -> OperatorBinding:
+        """Binds a Blender operator to a DOM element with live `poll()` disabling and context override."""
+        b = OperatorBinding(
+            element_id=element_id,
+            operator=operator,
+            props=_merge_operator_props(props, op_kwargs),
+            exec_ctx=exec_ctx,
+            undo=undo,
+            hit_id=hit_id,
+            event=event,
+            disabled_class=disabled_class,
+            sync_poll=sync_poll,
+            context_override=context_override,
+            on_done=on_done,
+            on_error=on_error,
+            default_space_type=self._space_type,
+        )
+        b.attach(self)
+        self._reactive_bindings.append(b)
+        return b
+
+    def unbind_all(self):
+        """Clears all registered numeric and reactive DOM bindings."""
+        self.bindings.clear()
+        self._reactive_bindings.clear()
+
+    def sync_bindings(self):
+        """Synchronizes all bound properties (numeric, toggle, choice, text, operator) into DOM elements."""
+        if self._syncing_bindings or not self._document or not self._document.is_valid():
+            return
+        self._syncing_bindings = True
+        try:
+            for b in self.bindings.values():
+                if b is self._edit_binding:
+                    continue
+                cur_val = b.get_value()
+                if cur_val is None:
+                    continue
+                if b._cached_val is None or abs(cur_val - b._cached_val) > 1e-4:
+                    b._cached_val = cur_val
+                    elem = self.get_element_by_id(b.element_id)
+                    if elem and elem.is_valid():
+                        elem.set_inner_rml(b.format_value(cur_val))
+                        self._needs_update = True
+            for rb in list(self._reactive_bindings):
+                rb.sync(self)
+        finally:
+            self._syncing_bindings = False
+
+    def _start_inline_edit(self, binding: PropBinding):
+        self._edit_binding = binding
+        val = binding.get_value()
+        self._edit_buffer = f"{val:.{binding.precision}f}"
+        self.is_focused = True
+        self.is_text_selecting = True
+        self._update_edit_display()
+
+    def _update_edit_display(self):
+        if not self._edit_binding:
+            return
+        elem = self.get_element_by_id(self._edit_binding.element_id)
+        if elem and elem.is_valid():
+            elem.set_inner_rml(f'<span class="num-editing">{self._edit_buffer}|</span>')
+            self._needs_update = True
+
+    @classmethod
+    def _set_blender_cursor(cls, blender_cursor, window=None):
+        """Applies or restores Blender's modal cursor only on actual state transitions."""
+        win = window if window is not None else getattr(bpy.context, "window", None)
+        if blender_cursor is None:
+            if cls._ACTIVE_BLENDER_CURSOR is None:
+                return
+            restore_win = window if window is not None else (
+                cls._ACTIVE_CURSOR_WINDOW if cls._ACTIVE_CURSOR_WINDOW is not None else win
+            )
+            cls._ACTIVE_BLENDER_CURSOR = None
+            cls._ACTIVE_CURSOR_WINDOW = None
+            if restore_win is not None:
+                try:
+                    restore_win.cursor_modal_restore()
+                except Exception:
+                    pass
+            return
+
+        if blender_cursor == cls._ACTIVE_BLENDER_CURSOR and win is cls._ACTIVE_CURSOR_WINDOW:
+            return
+        if (
+            cls._ACTIVE_BLENDER_CURSOR is not None
+            and cls._ACTIVE_CURSOR_WINDOW is not None
+            and win is not cls._ACTIVE_CURSOR_WINDOW
+        ):
+            try:
+                cls._ACTIVE_CURSOR_WINDOW.cursor_modal_restore()
+            except Exception:
+                pass
+        cls._ACTIVE_BLENDER_CURSOR = blender_cursor
+        cls._ACTIVE_CURSOR_WINDOW = win
+        if win is not None:
+            try:
+                win.cursor_modal_set(blender_cursor)
+            except Exception:
+                pass
+
+    @classmethod
+    def restore_cursor(cls, window=None):
+        """Safely restores Blender's default cursor if currently overridden."""
+        cls._set_blender_cursor(None, window=window)
+
+    def _sync_cursor(self, window=None):
+        """Reads the active CSS cursor from RmlUi and forwards it to Blender."""
+        if not self._context or not self._context.is_valid():
+            return
+        if not hasattr(self._context, "get_mouse_cursor"):
+            return
+        css_cursor = self._context.get_mouse_cursor()
+        self._set_blender_cursor(map_css_cursor(css_cursor), window=window)
+
+    def on_mouse_leave(self, window=None) -> bool:
+        """Clears hover/pressed state, notifies RmlUi MouseLeave, and restores cursor."""
+        if (
+            not self.hovered
+            and not self.pressed
+            and UICssDocument._ACTIVE_BLENDER_CURSOR is None
+        ):
+            return False
+
+        was_active = self.hovered or self.pressed or (UICssDocument._ACTIVE_BLENDER_CURSOR is not None)
+        self.hovered = False
+        self.pressed = False
+
+        if self._context and self._context.is_valid() and hasattr(self._context, "process_mouse_leave"):
+            self._context.process_mouse_leave()
+            self._context.update()
+            self._context.render()
+            self._last_frame_sig = self._current_frame_signature()
+            self.tag_update()
+
+        self.restore_cursor(window=window)
+        return bool(was_active)
+
+    def _commit_inline_edit(self):
+        if not self._edit_binding:
+            return
+        b = self._edit_binding
+        new_val = safe_eval_math(self._edit_buffer, default=b.get_value())
+        clamped_val = b.set_value(new_val)
+        b._cached_val = clamped_val
+        elem = self.get_element_by_id(b.element_id)
+        if elem and elem.is_valid():
+            elem.set_inner_rml(b.format_value(clamped_val))
+            self._needs_update = True
+        try:
+            bpy.ops.ed.undo_push(message=f"Set {b.prop_name}")
+        except Exception:
+            pass
+        self._edit_binding = None
+        self.is_focused = False
+        self.is_text_selecting = False
+        if self.hovered:
+            self._sync_cursor()
+        else:
+            self.restore_cursor()
+        self.tag_update()
+
+    def _cancel_inline_edit(self):
+        if not self._edit_binding:
+            return
+        b = self._edit_binding
+        val = b.get_value()
+        elem = self.get_element_by_id(b.element_id)
+        if elem and elem.is_valid():
+            elem.set_inner_rml(b.format_value(val))
+            self._needs_update = True
+        self._edit_binding = None
+        self.is_focused = False
+        self.is_text_selecting = False
+        if self.hovered:
+            self._sync_cursor()
+        else:
+            self.restore_cursor()
+        self.tag_update()
+
+    def commit_edit(self):
+        """Called by GpuManager when widget loses focus."""
+        if self._edit_binding:
+            self._commit_inline_edit()
+
+    def handle_event(self, event, mouse_x, mouse_y, origin_x, origin_y, window=None) -> bool:
+        """Routes Blender modal operator mouse events into RmlUi."""
+        if not self.visible or not self.enabled or not self._context or not self._context.is_valid():
+            return False
+
+        # Transform to local widget space (origin: top-left)
+        panel_left = origin_x + self.x
+        panel_top = origin_y + getattr(self, "parent_height", self.height) - self.y
+
+        local_x = mouse_x - panel_left
+        local_y = panel_top - mouse_y  # Inverted Y
+
+        is_inside = (0 <= local_x <= self.width and 0 <= local_y <= self.height)
+
+        # ---------------------------------------------------------------------
+        # 1. Active Drag-Scrubbing Dispatch
+        # ---------------------------------------------------------------------
+        if self.is_dragging and self._scrub_binding:
+            if event.type == 'MOUSEMOVE':
+                dx = mouse_x - self._scrub_last_mouse[0]
+                total_dx = abs(mouse_x - self._scrub_start_mouse[0])
+                if not self._scrub_has_dragged and total_dx >= 3.0 * self._dp_ratio:
+                    self._scrub_has_dragged = True
+                    self._set_blender_cursor('SCROLL_X', window=window)
+
+                if self._scrub_has_dragged and dx != 0:
+                    step = self._scrub_binding.step
+                    if getattr(event, 'shift', False):
+                        step *= 0.1  # Precision mode
+                    logical_dx = dx / max(0.5, self._dp_ratio)
+                    new_val = self._scrub_binding.get_value() + logical_dx * step
+                    if getattr(event, 'ctrl', False):
+                        snap_step = 1.0 if step >= 0.1 else (0.1 if step >= 0.01 else 0.01)
+                        new_val = round(new_val / snap_step) * snap_step
+
+                    clamped_val = self._scrub_binding.set_value(new_val)
+                    self._scrub_binding._cached_val = clamped_val
+                    elem = self.get_element_by_id(self._scrub_binding.element_id)
+                    if elem and elem.is_valid():
+                        elem.set_inner_rml(self._scrub_binding.format_value(clamped_val))
+                        self._needs_update = True
+                    self._scrub_last_mouse = (mouse_x, mouse_y)
+                    self.tag_update()
+                return True
+
+            elif event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
+                if self._scrub_has_dragged:
+                    try:
+                        bpy.ops.ed.undo_push(message=f"Change {self._scrub_binding.prop_name}")
+                    except Exception:
+                        pass
+                    self.is_dragging = False
+                    self._scrub_binding = None
+                    self._scrub_has_dragged = False
+                    if is_inside:
+                        self.hovered = True
+                        self._context.process_mouse_move(int(local_x), int(local_y))
+                        self._sync_cursor(window=window)
+                    else:
+                        self.on_mouse_leave(window=window)
+                    self.tag_update()
+                    return True
+                else:
+                    # User clicked without dragging -> start inline text editing!
+                    self.is_dragging = False
+                    self._scrub_has_dragged = False
+                    target_b = self._scrub_binding
+                    self._scrub_binding = None
+                    self._start_inline_edit(target_b)
+                    self._set_blender_cursor('TEXT', window=window)
+                    self.tag_update()
+                    return True
+
+        # ---------------------------------------------------------------------
+        # 2. General Mouse Handling & Binding Hit Detection
+        # ---------------------------------------------------------------------
+        if event.type == 'MOUSEMOVE':
+            if not is_inside:
+                if self.hovered or self.pressed:
+                    return self.on_mouse_leave(window=window)
+                return False
+
+            self._context.process_mouse_move(int(local_x), int(local_y))
+            state_changed = False
+
+            if not self.hovered:
+                self.hovered = True
+                state_changed = True
+            else:
+                # Fast dirty-check: detect vertex or shader/shadow/filter hover changes
+                self._context.update()
+                self._context.render()
+                cur_sig = self._current_frame_signature()
+                if cur_sig != self._last_frame_sig:
+                    self._last_frame_sig = cur_sig
+                    state_changed = True
+
+            self._sync_cursor(window=window)
+
+            if state_changed:
+                self.tag_update()
+                return True
+            return False
+
+        elif event.type == 'LEFTMOUSE':
+            if event.value == 'PRESS':
+                if is_inside:
+                    # Let RmlUi's native DOM hit-testing dispatch mousedown so hidden
+                    # elements inside display:none containers (e.g. inactive tabs)
+                    # never intercept clicks or drags with stale cached coordinates.
+                    self._pending_mousedown_binding = None
+                    self._context.process_mouse_move(int(local_x), int(local_y))
+                    self._context.process_mouse_down(0)
+                    b = self._pending_mousedown_binding
+                    self._pending_mousedown_binding = None
+
+                    if b is not None:
+                        # Check if click is on stepper arrow children
+                        arrow_hit = False
+                        for suffix in ("_down", "_up"):
+                            clean_id = b.element_id.replace('val_', '')
+                            arr = self.get_element_by_id(f"btn_{clean_id}{suffix}")
+                            if arr and arr.is_valid():
+                                ax = arr.get_absolute_left()
+                                ay = arr.get_absolute_top()
+                                aw = arr.get_offset_width()
+                                ah = arr.get_offset_height()
+                                if ax <= local_x <= ax + aw and ay <= local_y <= ay + ah:
+                                    arrow_hit = True
+                                    break
+                        if not arrow_hit:
+                            if self._edit_binding and self._edit_binding is not b:
+                                self._commit_inline_edit()
+                            self._scrub_binding = b
+                            self._scrub_start_mouse = (mouse_x, mouse_y)
+                            self._scrub_last_mouse = (mouse_x, mouse_y)
+                            self._scrub_start_val = b.get_value()
+                            self._scrub_has_dragged = False
+                            self.is_dragging = True
+                            self.is_focused = True
+                            self._context.process_mouse_up(0)
+                            return True
+
+                    # Clicked inside document but outside bound fields (or on a stepper arrow)
+                    if self._edit_binding:
+                        self._commit_inline_edit()
+
+                    self.pressed = True
+                    self.is_focused = True
+                    self.tag_update()
+                    return True
+                else:
+                    if self._edit_binding:
+                        self._commit_inline_edit()
+
+            elif event.value == 'RELEASE':
+                was_pressed = self.pressed
+                self.pressed = False
+                self._context.process_mouse_up(0)
+                if was_pressed:
+                    self.tag_update()
+                    return True
+
+        elif event.type in ('WHEELUPMOUSE', 'WHEELDOWNMOUSE') and is_inside:
+            delta = 1.0 if event.type == 'WHEELUPMOUSE' else -1.0
+            self._context.process_mouse_wheel(delta * 20.0)
+            self.tag_update()
+            return True
+
+        return False
+
+    def handle_keyboard_event(self, event) -> bool:
+        """Routes keystrokes into active inline editor or RmlUi when focused."""
+        if not self.is_focused:
+            return False
+
+        if self._edit_binding:
+            if event.type in ('RET', 'NUMPAD_ENTER') and event.value == 'PRESS':
+                self._commit_inline_edit()
+                return True
+            elif event.type == 'ESC' and event.value == 'PRESS':
+                self._cancel_inline_edit()
+                return True
+            elif event.type == 'BACK_SPACE' and event.value == 'PRESS':
+                self._edit_buffer = self._edit_buffer[:-1]
+                self._update_edit_display()
+                self.tag_update()
+                return True
+            elif event.value == 'PRESS' and event.unicode:
+                c = event.unicode
+                if c in "0123456789.-+*/()% eE":
+                    self._edit_buffer += c
+                    self._update_edit_display()
+                    self.tag_update()
+                    return True
+            return True  # Consume all keys while editing to prevent viewport hotkey leaks
+
+        if not self._context or not self._context.is_valid():
+            return False
+
+        if event.value == 'PRESS':
+            if event.unicode:
+                self._context.process_text_input(event.unicode)
+                self.tag_update()
+                return True
+        return False
+
+    def _sync_textures(self):
+        """Uploads font atlases and images generated by RmlUi into shared GPU textures."""
+        gen = get_init_generation()
+        if UICssDocument._TEXTURES_GEN != gen:
+            UICssDocument._TEXTURES.clear()
+            UICssDocument._TEXTURES_GEN = gen
+
+        # 1. New/updated textures (NEAREST keeps fonts/1:1 SVGs crisp; LINEAR smooths raster images)
+        for t in self._context.get_pending_textures():
+            handle = t['handle']
+            w, h = t['width'], t['height']
+            pixels = t['pixels']
+            arr_float = (np.frombuffer(pixels, dtype=np.uint8).astype(np.float32) / 255.0)
+            buf = gpu.types.Buffer('FLOAT', w * h * 4, arr_float)
+            tex = gpu.types.GPUTexture((w, h), format='RGBA8', data=buf)
+            tex.filter_mode(bool(t.get('linear_filter', False)))
+            tex.extend_mode('EXTEND')
+            UICssDocument._TEXTURES[handle] = tex
+
+        # 2. Released textures
+        for handle in self._context.get_released_textures():
+            UICssDocument._TEXTURES.pop(handle, None)
+
+    @staticmethod
+    def _restore_viewport_scissor(prev_viewport, prev_scissor):
+        """Restores caller viewport, scissor rectangle, and scissor test state."""
+        if prev_viewport[2] > 0 and prev_viewport[3] > 0:
+            gpu.state.viewport_set(*prev_viewport)
+        if prev_scissor[2] > 0 and prev_scissor[3] > 0:
+            gpu.state.scissor_set(*prev_scissor)
+            gpu.state.scissor_test_set(True)
+        else:
+            gpu.state.scissor_test_set(False)
+
+    @staticmethod
+    def _group_ordered_batches(batches, ind_arr):
+        """Merges only adjacent batches with identical texture and scissor to preserve exact z-order."""
+        ordered_groups = []
+        curr_key = None
+        curr_indices = []
+        for b in batches:
+            key = (
+                b['texture_handle'],
+                b['scissor_enabled'],
+                tuple(b['scissor']) if b['scissor_enabled'] else None,
+            )
+            idx_offset = b['index_offset']
+            num_idx = b['num_indices']
+            b_ind = ind_arr[idx_offset // 3 : (idx_offset + num_idx) // 3]
+            if len(b_ind) == 0:
+                continue
+
+            if key == curr_key:
+                curr_indices.append(b_ind)
+            else:
+                if curr_indices:
+                    ordered_groups.append((curr_key, np.vstack(curr_indices)))
+                curr_key = key
+                curr_indices = [b_ind]
+
+        if curr_indices:
+            ordered_groups.append((curr_key, np.vstack(curr_indices)))
+        return ordered_groups
+
+    def _current_frame_signature(self):
+        """Returns compact hash of vertex buffers and render commands (gradients, shadows, filters)."""
+        if hasattr(self._context, "get_frame_hash"):
+            return self._context.get_frame_hash()
+        return self._context.get_raw_vertex_bytes()
+
+    def _render_to_offscreen(self, offscreen_fb, offscreen_tex, doc_w: int, doc_h: int):
+        """Renders all RmlUi commands (geometry, shaders, layers, shadows, blurs) into offscreen buffer."""
+        self._context.update()
+        self._context.render()
+        self._sync_textures()
+
+        flat_verts = self._context.get_vertices_flat()
+        indices = self._context.get_indices()
+        commands = self._context.get_render_commands() if hasattr(self._context, "get_render_commands") else None
+
+        target_w = offscreen_tex.width
+        target_h = offscreen_tex.height
+
+        if commands is not None:
+            if commands and flat_verts and indices:
+                raw_arr = np.asarray(flat_verts, dtype=np.float32).reshape(-1, 8)
+                pos_all = np.ascontiguousarray(
+                    np.column_stack((raw_arr[:, 0], float(doc_h) - raw_arr[:, 1])),
+                    dtype=np.float32,
+                )
+                uv_all = np.ascontiguousarray(raw_arr[:, 2:4], dtype=np.float32)
+                col_all = np.ascontiguousarray(raw_arr[:, 4:8], dtype=np.float32)
+                ind_arr = np.asarray(indices, dtype=np.int32).reshape(-1, 3)
+
+                sx = 2.0 / float(doc_w)
+                sy = 2.0 / float(doc_h)
+                ortho_mvp = mathutils.Matrix([
+                    [sx,  0.0,  0.0, -1.0],
+                    [0.0, sy,   0.0, -1.0],
+                    [0.0, 0.0, -1.0,  0.0],
+                    [0.0, 0.0,  0.0,  1.0],
+                ])
+
+                self._effects.execute_commands(
+                    commands=commands,
+                    pos_all=pos_all,
+                    uv_all=uv_all,
+                    col_all=col_all,
+                    ind_arr=ind_arr,
+                    ortho_mvp=ortho_mvp,
+                    base_fb=offscreen_fb,
+                    base_tex=offscreen_tex,
+                    textures_dict=UICssDocument._TEXTURES,
+                    doc_w=doc_w,
+                    doc_h=doc_h,
+                    eff_scale=self._effective_scale,
+                    dummy_tex=self.get_dummy_texture(),
+                )
+            else:
+                with offscreen_fb.bind():
+                    gpu.state.viewport_set(0, 0, target_w, target_h)
+                    gpu.state.scissor_test_set(False)
+                    offscreen_fb.clear(color=(0.0, 0.0, 0.0, 0.0))
+            return
+
+        batches = self._context.get_batches()
+        scale_x = target_w / float(doc_w)
+        scale_y = target_h / float(doc_h)
+
+        with offscreen_fb.bind():
+            offscreen_fb.clear(color=(0.0, 0.0, 0.0, 0.0))
+            gpu.state.blend_set('ALPHA_PREMULT')
+
+            if batches and flat_verts and indices:
+                raw_arr = np.asarray(flat_verts, dtype=np.float32).reshape(-1, 8)
+                pos_all = np.ascontiguousarray(
+                    np.column_stack((raw_arr[:, 0], float(doc_h) - raw_arr[:, 1])),
+                    dtype=np.float32,
+                )
+                uv_all = np.ascontiguousarray(raw_arr[:, 2:4], dtype=np.float32)
+                col_all = np.ascontiguousarray(raw_arr[:, 4:8], dtype=np.float32)
+                ind_arr = np.asarray(indices, dtype=np.int32).reshape(-1, 3)
+
+                sx = 2.0 / float(doc_w)
+                sy = 2.0 / float(doc_h)
+                ortho_mvp = mathutils.Matrix([
+                    [sx,  0.0,  0.0, -1.0],
+                    [0.0, sy,   0.0, -1.0],
+                    [0.0, 0.0, -1.0,  0.0],
+                    [0.0, 0.0,  0.0,  1.0],
+                ])
+
+                ordered_groups = self._group_ordered_batches(batches, ind_arr)
+                shader = self.get_shader()
+                dummy_tex = self.get_dummy_texture()
+
+                prepared_draws = []
+                for (tex_handle, sc_enabled, sc_rect), tri_ind in ordered_groups:
+                    if tex_handle != 0 and tex_handle not in UICssDocument._TEXTURES:
+                        continue
+
+                    lo = int(tri_ind.min())
+                    hi = int(tri_ind.max()) + 1
+                    local_ind = np.ascontiguousarray(tri_ind - lo, dtype=np.int32)
+                    batch_gpu = batch_for_shader(
+                        shader,
+                        'TRIS',
+                        {
+                            "pos": np.ascontiguousarray(pos_all[lo:hi], dtype=np.float32),
+                            "texCoord": np.ascontiguousarray(uv_all[lo:hi], dtype=np.float32),
+                            "color": np.ascontiguousarray(col_all[lo:hi], dtype=np.float32),
+                        },
+                        indices=local_ind,
+                    )
+                    prepared_draws.append((batch_gpu, tex_handle, sc_enabled, sc_rect))
+
+                shader.bind()
+                shader.uniform_float("ModelViewProjectionMatrix", ortho_mvp)
+
+                for batch_gpu, tex_handle, sc_enabled, sc_rect in prepared_draws:
+                    if sc_enabled:
+                        sc_x, sc_y, sc_w, sc_h = sc_rect
+                        x0_s = max(0.0, min(float(doc_w), float(sc_x)))
+                        x1_s = max(x0_s, min(float(doc_w), float(sc_x + sc_w)))
+                        y0_s = max(0.0, min(float(doc_h), float(doc_h - (sc_y + sc_h))))
+                        y1_s = max(y0_s, min(float(doc_h), float(doc_h - sc_y)))
+                        sub_sc_x = int(round(x0_s * scale_x))
+                        sub_sc_y = int(round(y0_s * scale_y))
+                        sub_sc_w = max(0, min(target_w - sub_sc_x, int(round((x1_s - x0_s) * scale_x))))
+                        sub_sc_h = max(0, min(target_h - sub_sc_y, int(round((y1_s - y0_s) * scale_y))))
+                        gpu.state.scissor_test_set(True)
+                        gpu.state.scissor_set(sub_sc_x, sub_sc_y, sub_sc_w, sub_sc_h)
+                    else:
+                        gpu.state.scissor_test_set(False)
+
+                    if tex_handle != 0:
+                        shader.uniform_sampler("image", UICssDocument._TEXTURES[tex_handle])
+                        shader.uniform_int("useTexture", 1)
+                    else:
+                        shader.uniform_sampler("image", dummy_tex)
+                        shader.uniform_int("useTexture", 0)
+
+                    batch_gpu.draw(shader)
+
+            gpu.state.scissor_test_set(False)
+
+    def draw(self, origin_x=0, origin_y=0):
+        """Renders the HTML/CSS document onto Blender's 2D UI region with single-pass SSAA."""
+        if not self.visible or not self._context or not self._context.is_valid() or not self._is_ready:
+            return
+
+        # Synchronize bound Blender RNA properties, theme colors, and HiDPI scale before drawing
+        self.sync_bindings()
+        self.sync_theme()
+        self._sync_dp_ratio()
+
+        prev_viewport = gpu.state.viewport_get()
+        prev_scissor = gpu.state.scissor_get()
+        prev_blend = gpu.state.blend_get()
+
+        offscreen_fb, offscreen_tex = self._ensure_offscreen()
+
+        doc_w = max(1, int(self.width))
+        doc_h = max(1, int(self.height))
+
+        # =========================================================================
+        # 1. Single-Pass SSAA Offscreen Pipeline + Exact Box-Resolve Blit
+        # =========================================================================
+        if offscreen_fb is not None and offscreen_tex is not None:
+            if self._needs_update:
+                try:
+                    self._render_to_offscreen(offscreen_fb, offscreen_tex, doc_w, doc_h)
+                finally:
+                    self._restore_viewport_scissor(prev_viewport, prev_scissor)
+                    gpu.state.blend_set(prev_blend)
+                self._last_vertex_bytes = self._context.get_raw_vertex_bytes()
+                self._last_frame_sig = self._current_frame_signature()
+                self._needs_update = False
+
+            # Composite resolved quad onto integer-snapped screen pixels (1 draw call)
+            x0 = float(int(round(origin_x + self.x)))
+            y1 = float(int(round(origin_y + getattr(self, "parent_height", doc_h) - self.y)))
+            x1 = x0 + float(doc_w)
+            y0 = y1 - float(doc_h)
+
+            pos = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
+            uvs = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+
+            blit_shader = self.get_blit_shader()
+            blit_batch = batch_for_shader(
+                blit_shader,
+                'TRIS',
+                {"pos": pos, "texCoord": uvs},
+                indices=[(0, 1, 2), (0, 2, 3)],
+            )
+
+            gpu.state.blend_set('ALPHA_PREMULT')
+            blit_shader.bind()
+            mvp = gpu.matrix.get_projection_matrix() @ gpu.matrix.get_model_view_matrix()
+            blit_shader.uniform_float("ModelViewProjectionMatrix", mvp)
+            blit_shader.uniform_float("texelSize", (1.0 / float(offscreen_tex.width), 1.0 / float(offscreen_tex.height)))
+            blit_shader.uniform_int("ssaaScale", int(self._effective_scale))
+            blit_shader.uniform_sampler("image", offscreen_tex)
+            blit_batch.draw(blit_shader)
+
+            gpu.state.blend_set(prev_blend)
+            return
+
+        # =========================================================================
+        # 2. Direct Viewport Fallback (used only if offscreen buffer allocation fails)
+        # =========================================================================
+        self._context.update()
+        self._context.render()
+        self._sync_textures()
+
+        batches = self._context.get_batches()
+        if not batches:
+            return
+
+        flat_verts = self._context.get_vertices_flat()
+        indices = self._context.get_indices()
+        if not flat_verts or not indices:
+            return
+
+        panel_left = int(round(origin_x + self.x))
+        panel_top = int(round(origin_y + getattr(self, "parent_height", doc_h) - self.y))
+
+        num_verts = len(flat_verts) // 8
+        pos_list = []
+        uv_list = []
+        color_list = []
+
+        for i in range(num_verts):
+            base = i * 8
+            pos_list.append((panel_left + flat_verts[base], panel_top - flat_verts[base + 1]))
+            uv_list.append((flat_verts[base + 2], flat_verts[base + 3]))
+            color_list.append((flat_verts[base + 4], flat_verts[base + 5], flat_verts[base + 6], flat_verts[base + 7]))
+
+        shader = self.get_shader()
+        dummy_tex = self.get_dummy_texture()
+        mvp = gpu.matrix.get_projection_matrix() @ gpu.matrix.get_model_view_matrix()
+
+        gpu.state.blend_set('ALPHA_PREMULT')
+
+        base_sc_x = max(0, int(panel_left))
+        base_sc_y = max(0, int(round(origin_y)))
+        base_sc_w = doc_w
+        base_sc_h = max(1, int(getattr(self, "parent_height", doc_h)))
+
+        try:
+            gpu.state.scissor_test_set(True)
+            gpu.state.scissor_set(base_sc_x, base_sc_y, base_sc_w, base_sc_h)
+
+            for b in batches:
+                idx_offset = b['index_offset']
+                num_idx = b['num_indices']
+                tex_handle = b['texture_handle']
+                if tex_handle != 0 and tex_handle not in UICssDocument._TEXTURES:
+                    continue
+
+                batch_raw_indices = indices[idx_offset : idx_offset + num_idx]
+                tri_indices = [batch_raw_indices[j : j + 3] for j in range(0, len(batch_raw_indices), 3)]
+                if not tri_indices:
+                    continue
+
+                batch_gpu = batch_for_shader(
+                    shader,
+                    'TRIS',
+                    {"pos": pos_list, "texCoord": uv_list, "color": color_list},
+                    indices=tri_indices,
+                )
+
+                if b['scissor_enabled']:
+                    sc_x, sc_y, sc_w, sc_h = b['scissor']
+                    sub_sc_x = max(base_sc_x, int(panel_left + sc_x))
+                    sub_sc_y = max(base_sc_y, int(panel_top - (sc_y + sc_h)))
+                    sub_sc_w = max(0, min(base_sc_x + base_sc_w - sub_sc_x, int(sc_w)))
+                    sub_sc_h = max(0, min(base_sc_y + base_sc_h - sub_sc_y, int(sc_h)))
+                    gpu.state.scissor_set(sub_sc_x, sub_sc_y, sub_sc_w, sub_sc_h)
+                else:
+                    gpu.state.scissor_set(base_sc_x, base_sc_y, base_sc_w, base_sc_h)
+
+                shader.bind()
+                shader.uniform_float("ModelViewProjectionMatrix", mvp)
+
+                if tex_handle != 0:
+                    shader.uniform_sampler("image", UICssDocument._TEXTURES[tex_handle])
+                    shader.uniform_int("useTexture", 1)
+                else:
+                    shader.uniform_sampler("image", dummy_tex)
+                    shader.uniform_int("useTexture", 0)
+
+                batch_gpu.draw(shader)
+        finally:
+            self._restore_viewport_scissor(prev_viewport, prev_scissor)
+            gpu.state.blend_set(prev_blend)

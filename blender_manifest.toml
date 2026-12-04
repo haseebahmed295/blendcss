@@ -1,0 +1,17 @@
+schema_version = "1.0.0"
+id = "blendcss"
+version = "2.0.0"
+name = "BlendCSS"
+tagline = "Hardware-accelerated HTML & CSS UI framework for Blender N-Panels"
+maintainer = "Your Name"
+type = "add-on"
+
+blender_version_min = "5.1.0"
+platforms = ["windows-x64"]
+
+wheels = [
+    
+]
+license = [
+  "SPDX:GPL-3.0-or-later",
+]
