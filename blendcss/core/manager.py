@@ -307,6 +307,7 @@ class GpuManager:
             # 6. Canvas & widget dispatch loop
             needs_redraw = False
             event_consumed = False
+            inside_any_canvas = False
 
             for canvas in self.canvases:
                 if not canvas.is_visible or not canvas.current_rect:
@@ -320,6 +321,8 @@ class GpuManager:
                         if self._clear_hover(w):
                             needs_redraw = True
                     continue
+
+                inside_any_canvas = True
 
                 for widget in canvas.widgets:
                     consumed = widget.handle_event(
@@ -355,6 +358,13 @@ class GpuManager:
                 if event.type in {'LEFTMOUSE', 'RIGHTMOUSE', 'MIDDLEMOUSE'}:
                     return "RUNNING_MODAL"
                 if event.type == 'MOUSEMOVE' and event.value == 'PRESS':
+                    return "RUNNING_MODAL"
+
+            # Prevent Blender's UI region from resetting the OS cursor on MOUSEMOVE
+            # while a BlendCSS widget inside this canvas owns an active custom cursor.
+            if event.type == 'MOUSEMOVE' and inside_any_canvas:
+                from ..widgets.css_document import UICssDocument
+                if UICssDocument._ACTIVE_BLENDER_CURSOR is not None:
                     return "RUNNING_MODAL"
 
             return "PASS_THROUGH"
