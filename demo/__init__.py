@@ -1,7 +1,7 @@
 from .demo_panel import StudioHubPanel
+from .showcase_panels import SHOWCASE_PANELS
 
 __all__ = [
     "StudioHubPanel",
-    "CUSTOM_PT_gpu_canvas",
-    "init_demo_widgets",
-] 
+    "SHOWCASE_PANELS",
+]

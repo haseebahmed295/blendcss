@@ -211,10 +211,7 @@ class GpuManager:
                 gpu.state.scissor_set(scissor_x, scissor_y, scissor_w, scissor_h)
 
                 # Solid background to prevent 3D viewport bleed
-                try:
-                    from ..widgets.theme import BlenderTheme
-                except ImportError:
-                    from ..bl_ui_widgets.theme import BlenderTheme
+                from ..widgets.theme import BlenderTheme
 
                 bg_verts = ((x, y), (x + w, y), (x + w, y + h), (x, y + h))
                 bg_indices = ((0, 1, 2), (2, 3, 0))
