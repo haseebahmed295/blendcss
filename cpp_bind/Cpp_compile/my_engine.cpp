@@ -1,6 +1,14 @@
 #include <pybind11/pybind11.h>
-#include <windows.h> 
+#include <cstdint>
+#include <cstring>
 #include <string>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/uio.h>
+#include <unistd.h>
+#endif
 
 #include "DNA_vec_types.h"
 #include "DNA_ID.h"
@@ -12,9 +20,16 @@ namespace py = pybind11;
 using namespace blender;
 
 bool safe_mem_read(const void* target_address, void* local_buffer, size_t size) {
-    if (target_address == nullptr) return false;
+    if (target_address == nullptr || local_buffer == nullptr || size == 0) return false;
+#ifdef _WIN32
     SIZE_T bytes_read = 0;
     return (ReadProcessMemory(GetCurrentProcess(), target_address, local_buffer, size, &bytes_read) && bytes_read == size);
+#else
+    struct iovec local_iov { local_buffer, size };
+    struct iovec remote_iov { const_cast<void*>(target_address), size };
+    ssize_t bytes_read = process_vm_readv(getpid(), &local_iov, 1, &remote_iov, 1, 0);
+    return (bytes_read == static_cast<ssize_t>(size));
+#endif
 }
 
 
