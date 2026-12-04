@@ -76,7 +76,7 @@ export default defineConfig({
     },
 
     socialLinks: [
-      { icon: 'github', link: 'https://github.com/haseebahmed295/bl-gpu' },
+      { icon: 'github', link: 'https://github.com/haseebahmed295/blendcss' },
     ],
 
     footer: {
