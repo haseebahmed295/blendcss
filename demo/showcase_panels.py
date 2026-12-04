@@ -35,8 +35,10 @@ SIMPLE_CSS = """
 
 class QuickObjectPanel(blendcss.Panel):
     addon_id = "blendcss_showcase"
-    category = "Showcase"
+    category = "BlendCSS Showcase"
     label = "1. Quick Object"
+    idname = "BLENDCSS_PT_quick_object"
+    order = 0
     css = SIMPLE_CSS
 
     def __init__(self):
@@ -89,8 +91,11 @@ MATERIAL_CSS = """
 
 class MaterialStudioPanel(blendcss.Panel):
     addon_id = "blendcss_showcase"
-    category = "Showcase"
+    category = "BlendCSS Showcase"
     label = "2. Material Studio"
+    idname = "BLENDCSS_PT_material_studio"
+    options = {'DEFAULT_CLOSED'}
+    order = 1
     css = MATERIAL_CSS
 
     def __init__(self):
@@ -192,8 +197,11 @@ def _make_hdri_preview():
 
 class LightingRigPanel(blendcss.Panel):
     addon_id = "blendcss_showcase"
-    category = "Showcase"
+    category = "BlendCSS Showcase"
     label = "3. Lighting Rig"
+    idname = "BLENDCSS_PT_lighting_rig"
+    options = {'DEFAULT_CLOSED'}
+    order = 2
     css = LIGHTING_CSS
 
     def __init__(self):
@@ -271,8 +279,11 @@ RENDER_CSS = """
 
 class RenderQueuePanel(blendcss.Panel):
     addon_id = "blendcss_showcase"
-    category = "Showcase"
+    category = "BlendCSS Showcase"
     label = "4. Render Queue"
+    idname = "BLENDCSS_PT_render_queue"
+    options = {'DEFAULT_CLOSED'}
+    order = 3
     css = RENDER_CSS
 
     def __init__(self):
@@ -415,8 +426,11 @@ _ASSETS = (
 
 class AssetShelfPanel(blendcss.Panel):
     addon_id = "blendcss_showcase"
-    category = "Showcase"
+    category = "BlendCSS Showcase"
     label = "5. Asset Shelf"
+    idname = "BLENDCSS_PT_asset_shelf"
+    options = {'DEFAULT_CLOSED'}
+    order = 4
     css = ASSET_CSS
 
     def __init__(self):
@@ -522,8 +536,11 @@ def _make_rgb_scope():
 
 class ColorGradePanel(blendcss.Panel):
     addon_id = "blendcss_showcase"
-    category = "Showcase"
+    category = "BlendCSS Showcase"
     label = "6. Color Grade Console"
+    idname = "BLENDCSS_PT_color_grade"
+    options = {'DEFAULT_CLOSED'}
+    order = 5
     css = GRADE_CSS
 
     def __init__(self):
@@ -588,3 +605,17 @@ SHOWCASE_PANELS = [
     ("05_asset_shelf", AssetShelfPanel),
     ("06_color_grade", ColorGradePanel),
 ]
+
+SHOWCASE_PANEL_CLASSES = tuple(cls for _slug, cls in SHOWCASE_PANELS)
+
+
+def register():
+    blendcss.register(SHOWCASE_PANEL_CLASSES)
+
+
+def unregister():
+    blendcss.unregister(SHOWCASE_PANEL_CLASSES)
+
+
+if __name__ == "__main__":
+    register()

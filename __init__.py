@@ -57,15 +57,18 @@ from .blendcss import (
     unregister_image,
 )
 
-# 2. Import demo showcase panel
-from .demo import StudioHubPanel
+# 2. Import demo panels
+from .demo import StudioHubPanel, SHOWCASE_PANEL_CLASSES
+
+_DEMO_PANELS = (StudioHubPanel, *SHOWCASE_PANEL_CLASSES)
+
 
 def register():
-    StudioHubPanel.register()
+    register_panels(_DEMO_PANELS)
 
 
 def unregister():
-    StudioHubPanel.unregister()
+    unregister_panels(_DEMO_PANELS)
 
 
 if __name__ == "__main__":
