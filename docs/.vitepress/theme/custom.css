@@ -1,0 +1,47 @@
+/* Expand VitePress hero image container for widescreen banner (default is 320px square logo) */
+@media (min-width: 960px) {
+  .VPHero .image {
+    flex-grow: 1.3;
+  }
+
+  .VPHero .image-container {
+    width: 100%;
+    height: auto;
+    max-width: 580px;
+    transform: none;
+  }
+
+  .VPHero .image-src {
+    position: relative;
+    top: auto;
+    left: auto;
+    transform: none;
+    width: 100%;
+    max-width: 580px;
+    max-height: none;
+    border-radius: 14px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.48);
+  }
+}
+
+@media (max-width: 959px) {
+  .VPHero .image-container {
+    width: 100%;
+    height: auto;
+    max-width: 520px;
+  }
+
+  .VPHero .image-src {
+    position: relative;
+    top: auto;
+    left: auto;
+    transform: none;
+    width: 100%;
+    max-width: 520px;
+    max-height: none;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4);
+  }
+}
