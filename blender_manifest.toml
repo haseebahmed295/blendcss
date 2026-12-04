@@ -6,8 +6,8 @@ tagline = "Hardware-accelerated HTML & CSS UI framework for Blender N-Panels"
 maintainer = "Your Name"
 type = "add-on"
 
-blender_version_min = "5.1.0"
-platforms = ["windows-x64"]
+blender_version_min = "4.2.0"
+platforms = ["windows-x64", "linux-x64"]
 
 wheels = [
     

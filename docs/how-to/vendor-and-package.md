@@ -20,9 +20,14 @@ my_addon/
     ├── core/
     ├── widgets/
     └── binaries/
+        ├── my_engine.cp311-win_amd64.pyd
         ├── my_engine.cp313-win_amd64.pyd
+        ├── my_engine.cpython-311-x86_64-linux-gnu.so
+        ├── my_engine.cpython-313-x86_64-linux-gnu.so
         ├── rmlui_engine.cp311-win_amd64.pyd
-        └── rmlui_engine.cp313-win_amd64.pyd
+        ├── rmlui_engine.cp313-win_amd64.pyd
+        ├── rmlui_engine.cpython-311-x86_64-linux-gnu.so
+        └── rmlui_engine.cpython-313-x86_64-linux-gnu.so
 ```
 
 Inside your addon code, always use a relative import so your addon loads its own vendored copy:
@@ -107,7 +112,7 @@ class MeshOnlySubPanel(blendcss.Panel):
 
 ## Package as a Blender 4.2+ Extension
 
-When shipping as a Blender Extension, declare `platforms = ["windows-x64"]` in `blender_manifest.toml` because `blendcss/binaries/` ships Windows x64 native modules:
+When shipping as a Blender Extension, declare `platforms = ["windows-x64", "linux-x64"]` in `blender_manifest.toml` to match the prebuilt native modules in `blendcss/binaries/`:
 
 ```toml
 schema_version = "1.0.0"
@@ -119,7 +124,7 @@ maintainer = "Your Name"
 type = "add-on"
 
 blender_version_min = "4.2.0"
-platforms = ["windows-x64"]
+platforms = ["windows-x64", "linux-x64"]
 license = ["SPDX:GPL-3.0-or-later"]
 ```
 

@@ -106,5 +106,5 @@ def unregister():
 ```
 
 ::: info Platform & Version Support
-`blendcss` targets **Blender 4.2, 5.0, and 5.2+** (Python 3.11 and 3.13) on **Windows x64**.
+`blendcss` targets **Blender 4.2, 5.0, and 5.2+** (Python 3.11 and 3.13) on **Windows x64** and **Linux x64**.
 :::

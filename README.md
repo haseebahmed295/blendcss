@@ -6,7 +6,7 @@
 
 [![Blender](https://img.shields.io/badge/Blender-4.2%20%7C%205.0%20%7C%205.2+-orange?logo=blender)](https://www.blender.org/)
 [![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.13-blue?logo=python)](https://www.python.org/)
-[![Platform](https://img.shields.io/badge/Platform-Windows%20x64-lightgrey?logo=windows)]()
+[![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Linux%20x64-lightgrey?logo=linux)]()
 [![Rendering](https://img.shields.io/badge/GPU-Hardware%20Accelerated-green)]()
 [![License](https://img.shields.io/badge/License-MIT-brightgreen)]()
 
@@ -26,14 +26,42 @@ All 6 panels below are rendered natively on **Blender 5.2's GPU** with `blendcss
 
 ---
 
-## Main Features
+## Supported Features
 
-- **Familiar `draw(self, ui, context)` API**: Write immediate-mode Python panels with `if` branches and loops (or use retained `build(self, ui)` / raw HTML & CSS files).
-- **Pixel-Perfect N-Panel Alignment**: Native bounds inspection keeps your GPU UI locked to Blender's sidebar width, height, and scroll offset.
-- **Live Blender Theme Sync**: Automatic `--bl-*` CSS custom properties, `.bl-theme-dark` / `.bl-theme-light` classes, and `@media (theme: dark | light)` rules across Blender 4.x and 5.x.
-- **Two-Way Bindings & Operators**: Bind Blender RNA properties, Python dicts, or callables (`ui.number` with drag-scrub and math input, `ui.toggle`, `ui.tabs`, `ui.choice`, `ui.operator` with live `poll()` disabling and region `temp_override`).
-- **Vector SVGs & Live GPU Images**: Built-in Lucide-style icons, folder auto-loading (`register_svg_dir`), custom fonts, and zero-disk `blendcss://` GPU textures.
-- **Multi-Addon Isolation**: Panels sharing an `addon_id` automatically share one isolated `GpuManager` without colliding with other addons.
+### Panel & Authoring API
+- **Three authoring modes**: Immediate-mode `draw(self, ui, context)` with structural diffing & in-place patching, retained-mode `build(self, ui)` + `on_sync(self, context)`, and raw HTML/CSS templates (`html`/`html_file`, `css`/`css_file`, `@blendcss.on`).
+- **Built-in `UIBuilder` widgets**: `card`, `section`, `row`, `col`, `divider`, `heading`, `label`, `badge`, `progress`, `button`, `operator`, `number`, `toggle`, `tabs`, `choice`, `icon`, `img`, `raw`, and arbitrary `el(tag)`.
+- **Multi-addon isolation**: Panels sharing an `addon_id` share one isolated `GpuManager` (`{addon_id}.gpu_panel_handler`) with zero cross-addon collisions.
+- **Hot-reload**: `panel.reload()` reloads external `.html` and `.css` files from disk without restarting Blender.
+
+### Layout, Styling & GPU Rendering
+- **RmlUi 6.4 Flexbox & Box Model**: `display: flex`, `flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `gap`, `margin`, `padding`, `border-radius`, `position`, and `overflow: hidden`.
+- **Custom GPU Shaders**: Single-pass SSAA anti-aliasing, `linear-gradient` / `radial-gradient` / `conic-gradient` (and `repeating-*`), `box-shadow`, `backdrop-filter: blur(...)`, `text-shadow`, and rounded `border-radius` overflow clipping.
+- **Live Blender Theme Sync**: 35 automatic `--bl-*` CSS custom properties, `.bl-theme-dark` / `.bl-theme-light` classes, `@media (theme: dark | light)` queries, and per-panel `theme_overrides` across Blender 4.x and 5.x.
+- **HiDPI Typography & Cursors**: Automatic `px` → `dp` scaling, Blender bundled **Inter** (weights 100–900) and **DejaVu Sans Mono**, `@font-face` & custom font loaders (`.woff2`/`.ttf`/`.otf`/`.ttc`), and 25+ CSS-to-Blender native window cursors.
+
+### Data Bindings, Operators & Assets
+- **Reactive Bindings**: `PropBinding` (`ui.number` with horizontal drag-scrub, `Shift` fine / `Ctrl` snap, click-to-type AST math expressions, and radian/degree rotation mode), `ToggleBinding`, `ChoiceBinding`, `TextBinding`, and `OperatorBinding` (live `poll()` → `.is-disabled` + automatic region `temp_override`).
+- **Vector SVGs & Live GPU Images**: 16 built-in Lucide-style icons, `register_svg_dir` for third-party icon packs, CSS `image-color` tinting, and zero-disk `blendcss://` GPU textures from `bpy.types.Image`, NumPy arrays, or raw RGBA bytes.
+- **Cross-Platform Prebuilt Binaries**: Precompiled Windows x64 (`.pyd`) and Linux x86_64 `manylinux_2_28` (`.so`) binaries for Python 3.11 (Blender 4.2–4.5) and Python 3.13 (Blender 5.0+).
+
+---
+
+## Not Yet Implemented / Roadmap
+
+- **macOS native binaries** (`arm64` / `x86_64` `.so` builds for `rmlui_engine` and `my_engine`).
+- **CSS Grid layout** (`display: grid` is not supported by RmlUi; use Flexbox instead).
+- **CSS `@keyframes` animations & smooth transitions** (beyond instant `:hover` / active class states).
+- **Rich text input widgets** (multiline `<textarea>`, text selection/clipboard copy-paste, and native search/dropdown menus — numeric inline editing is supported today).
+- **Specialized Blender-style interactive widgets** (color wheel/picker, curve/gradient ramp editor, collapsible accordion component, and drag-and-drop list reordering).
+- **Non-`VIEW_3D` region alignment** (full DNA bounds support for Node Editor, Image Editor, Properties, or floating popovers/modal overlays).
+- **Automated CI release builds** (GitHub Actions matrix to build and attach Windows/Linux/macOS binaries automatically).
+
+---
+
+## Contributing
+
+Contributions are welcome! See [**CONTRIBUTING.md**](CONTRIBUTING.md) (or the [Contributing Guide](docs/how-to/contributing.md)) for repo architecture, Python testing, building Windows & Linux C++ binaries via Docker, and updating the VitePress docs.
 
 ---
 

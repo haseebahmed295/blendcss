@@ -46,6 +46,7 @@ export default defineConfig({
           { text: 'Use HTML Templates & Retained UI', link: '/how-to/html-templates-and-retained-ui' },
           { text: 'Add Icons, Fonts & Live Images', link: '/how-to/assets-icons-fonts-images' },
           { text: 'Troubleshooting', link: '/how-to/troubleshooting' },
+          { text: 'Contributing to BlendCSS', link: '/how-to/contributing' },
         ],
       },
       {
