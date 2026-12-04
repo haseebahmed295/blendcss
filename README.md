@@ -4,6 +4,7 @@
 
 > **Stop fighting `UILayout` — build modern, GPU-accelerated Blender N-Panels with real HTML & CSS.**
 
+[![Docs](https://img.shields.io/badge/Docs-Read%20Online-4772b3)](https://blendcss.quicktiptech.workers.dev/)
 [![Blender](https://img.shields.io/badge/Blender-4.2%20%7C%205.0%20%7C%205.2+-orange?logo=blender)](https://www.blender.org/)
 [![Python](https://img.shields.io/badge/Python-3.11%20%7C%203.13-blue?logo=python)](https://www.python.org/)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20x64%20%7C%20Linux%20x64-lightgrey?logo=linux)]()
@@ -117,12 +118,14 @@ Enable your addon in Blender, press **`N`** in the 3D Viewport, and open **My Ta
 
 ## Documentation
 
+Read the full searchable documentation online at **[blendcss.quicktiptech.workers.dev](https://blendcss.quicktiptech.workers.dev/)**:
+
 | Section | What you'll find | Start here |
 |---|---|---|
-| **Tutorials** | Step-by-step lessons from scratch | [Build Your First Panel](docs/tutorials/first-panel.md) · [Interactive Tool Panel](docs/tutorials/interactive-tool.md) |
-| **How-to Guides** | Practical recipes for common tasks | [Vendor & Package](docs/how-to/vendor-and-package.md) · [Bind Data & Operators](docs/how-to/bind-data-and-operators.md) · [Style & Themes](docs/how-to/style-and-themes.md) · [HTML Templates](docs/how-to/html-templates-and-retained-ui.md) · [Icons, Fonts & Images](docs/how-to/assets-icons-fonts-images.md) · [Troubleshooting](docs/how-to/troubleshooting.md) |
-| **Explanation** | Architecture & design choices | [How BlendCSS Works](docs/explanation/how-blendcss-works.md) · [Choosing an Authoring Mode](docs/explanation/authoring-modes.md) · [CSS & GPU Rendering](docs/explanation/css-and-rendering.md) |
-| **Reference** | Complete API & CSS lookup | [Panel API](docs/reference/panel.md) · [UIBuilder](docs/reference/ui-builder.md) · [Bindings & Operators](docs/reference/bindings-and-operators.md) · [UICssDocument & CSS](docs/reference/css-document.md) · [Theme & Assets](docs/reference/theme-and-assets.md) |
+| **Tutorials** | Step-by-step lessons from scratch | [Build Your First Panel](https://blendcss.quicktiptech.workers.dev/tutorials/first-panel) · [Interactive Tool Panel](https://blendcss.quicktiptech.workers.dev/tutorials/interactive-tool) |
+| **How-to Guides** | Practical recipes for common tasks | [Vendor & Package](https://blendcss.quicktiptech.workers.dev/how-to/vendor-and-package) · [Bind Data & Operators](https://blendcss.quicktiptech.workers.dev/how-to/bind-data-and-operators) · [Style & Themes](https://blendcss.quicktiptech.workers.dev/how-to/style-and-themes) · [HTML Templates](https://blendcss.quicktiptech.workers.dev/how-to/html-templates-and-retained-ui) · [Icons, Fonts & Images](https://blendcss.quicktiptech.workers.dev/how-to/assets-icons-fonts-images) · [Troubleshooting](https://blendcss.quicktiptech.workers.dev/how-to/troubleshooting) |
+| **Explanation** | Architecture & design choices | [How BlendCSS Works](https://blendcss.quicktiptech.workers.dev/explanation/how-blendcss-works) · [Choosing an Authoring Mode](https://blendcss.quicktiptech.workers.dev/explanation/authoring-modes) · [CSS & GPU Rendering](https://blendcss.quicktiptech.workers.dev/explanation/css-and-rendering) |
+| **Reference** | Complete API & CSS lookup | [Panel API](https://blendcss.quicktiptech.workers.dev/reference/panel) · [UIBuilder](https://blendcss.quicktiptech.workers.dev/reference/ui-builder) · [Bindings & Operators](https://blendcss.quicktiptech.workers.dev/reference/bindings-and-operators) · [UICssDocument & CSS](https://blendcss.quicktiptech.workers.dev/reference/css-document) · [Theme & Assets](https://blendcss.quicktiptech.workers.dev/reference/theme-and-assets) |
 
 ---
 
