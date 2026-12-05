@@ -91,7 +91,7 @@ Enable your addon in Blender, press **`N`** in the 3D Viewport, and open **My Ta
 
 ### Authoring & Controls
 - **Three ways to build UI**: Immediate-mode `draw(self, ui, context)` (closest to Blender's `Panel.draw`), retained-mode `build(self, ui)` + `on_sync()`, or external `.html` and `.css` files with one-click `self.reload()`.
-- **Ready-to-use widgets**: Cards, sections, rows, columns, dividers, headings, labels, badges, progress bars, buttons, operator buttons, scrubbable number fields, toggle switches, segmented tabs, choice chips, vector icons, and live images.
+- **Ready-to-use widgets**: Cards, sections, rows, columns, dividers, headings, labels, badges, progress bars, buttons, operator buttons, scrubbable number fields, toggle switches, segmented tabs, choice chips, **single-line & multiline text inputs (`ui.text_input`, `ui.textarea`)**, **floating dropdown menus (`ui.dropdown` / `ui.select`)**, vector icons, and live images.
 - **Two-way data bindings**: Bind directly to Blender object/scene properties, Python dicts, or callables. Number fields support horizontal drag-scrubbing (`Shift` fine, `Ctrl` snap) and click-to-type math (`1.5 * 2`, `pi / 2`).
 - **Smart Blender operators**: Buttons wired with `ui.operator(...)` automatically disable when `poll()` returns `False` and run in the right viewport context.
 - **Multi-addon safe**: Setting your own `addon_id` keeps your addon completely isolated from other addons using BlendCSS.
@@ -110,7 +110,6 @@ Enable your addon in Blender, press **`N`** in the 3D Viewport, and open **My Ta
 - **macOS support** (Apple Silicon & Intel binaries)
 - **CSS Grid** (`display: grid` — use Flexbox instead)
 - **CSS animations & transitions** (`@keyframes`, smooth `transition:` timing)
-- **Multiline text inputs & dropdown menus** (numeric inline editing is supported today)
 - **Blender-specific specialty widgets** (color wheel/picker, curve/gradient ramp editor, collapsible accordions, drag-and-drop list reordering)
 - **Editors outside the 3D Viewport N-Panel** (Node Editor, Image Editor, Properties, floating popovers)
 

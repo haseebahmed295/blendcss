@@ -275,6 +275,18 @@ class GpuManager:
             # 2. Check for focused widget
             focused_widget = self._find_focused_widget()
 
+            # 2.5 Route mouse events directly to any open floating dropdown overlay
+            # (dropdown menus can extend past the panel rect)
+            if focused_widget is not None and getattr(focused_widget, "_active_dropdown", None) is not None:
+                if event.type in {'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE', 'LEFTMOUSE', 'RIGHTMOUSE', 'WHEELUPMOUSE', 'WHEELDOWNMOUSE'}:
+                    for canvas in self.canvases:
+                        if canvas.is_visible and canvas.current_rect and focused_widget in canvas.widgets:
+                            cx, cy, _, _ = canvas.current_rect
+                            if focused_widget.handle_event(event, rx, ry, cx, cy):
+                                GpuDrawManager.tag_redraw_all_3d_views()
+                                return "RUNNING_MODAL"
+                            break
+
             # 3. Keyboard routing for focused widget
             is_mouse_or_timer = event.type in {
                 'TIMER', 'MOUSEMOVE', 'LEFTMOUSE', 'RIGHTMOUSE', 'MIDDLEMOUSE', 'WHEELUPMOUSE', 'WHEELDOWNMOUSE'

@@ -7,11 +7,14 @@ from .base import UIElement
 from .theme import BlenderTheme
 from .shapes import GpuShapes
 from .css_document import UICssDocument
+from .dropdown import DropdownOverlay
 from .binding import (
     PropBinding,
     ToggleBinding,
     ChoiceBinding,
     TextBinding,
+    TextInputBinding,
+    DropdownBinding,
     OperatorBinding,
     resolve_operator,
     get_operator_info,
@@ -37,6 +40,9 @@ __all__ = [
     "ToggleBinding",
     "ChoiceBinding",
     "TextBinding",
+    "TextInputBinding",
+    "DropdownBinding",
+    "DropdownOverlay",
     "OperatorBinding",
     "resolve_operator",
     "get_operator_info",

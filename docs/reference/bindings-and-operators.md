@@ -142,3 +142,12 @@ Safely evaluates arithmetic expressions using Python's `ast` module without `eva
 - Supported operators: `+`, `-`, `*`, `/`, `%`, `**`, unary `+`/`-`
 - Supported constants: `pi`, `e`, `tau`
 - Automatically strips trailing unit suffixes: `mm`, `cm`, `km`, `m`, `deg`, `rad`, `px`, `%`, `°`
+
+---
+
+## Text Input & Dropdown Bindings
+
+| Class | Document Method | Description |
+|---|---|---|
+| `TextInputBinding` | `doc.bind_text_input(...)` | Two-way editable single-line or multiline text binding with clipboard, selection, and caret state. |
+| `DropdownBinding` | `doc.bind_dropdown(...)` | Two-way dropdown menu binding synced to an unclipped `DropdownOverlay`. |
