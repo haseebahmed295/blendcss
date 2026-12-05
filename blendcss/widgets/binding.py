@@ -632,3 +632,128 @@ class OperatorBinding:
         if self._cached_enabled is None or enabled != self._cached_enabled:
             self._cached_enabled = enabled
             self.apply_to_doc(doc, enabled)
+
+
+class TextInputBinding:
+    """Two-way editable single-line or multiline text input binding for Blender RNA/dict/object properties."""
+
+    def __init__(
+        self,
+        element_id: str,
+        target,
+        prop_name: str,
+        *,
+        hit_id: str = None,
+        multiline: bool = False,
+        placeholder: str = "",
+        max_length: int = None,
+        read_only: bool = False,
+        on_change=None,
+        on_commit=None,
+    ):
+        self.element_id = str(element_id)
+        self.target = target
+        self.prop_name = prop_name
+        self.hit_id = str(hit_id) if hit_id else self.element_id
+        self.multiline = bool(multiline)
+        self.placeholder = str(placeholder or "")
+        self.max_length = int(max_length) if max_length is not None else None
+        self.read_only = bool(read_only)
+        self.on_change = on_change
+        self.on_commit = on_commit
+        self._cached_val = None
+
+    def get_value(self) -> str:
+        val = _read_prop(self.target, self.prop_name, default="")
+        return "" if val is None else str(val)
+
+    def set_value(self, new_val: str, fire_commit: bool = False) -> str:
+        text = "" if new_val is None else str(new_val)
+        if not self.multiline:
+            text = text.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+        else:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+        if self.max_length is not None and len(text) > self.max_length:
+            text = text[: self.max_length]
+        if not self.read_only:
+            wrote = _write_prop(self.target, self.prop_name, text)
+            if wrote and self.on_change is not None:
+                _invoke_hook(self.on_change, text)
+            if wrote and fire_commit and self.on_commit is not None:
+                _invoke_hook(self.on_commit, text)
+        return text
+
+
+def _normalize_dropdown_items(items) -> list:
+    """Normalizes dropdown options into a list of `(value, label, icon)` tuples."""
+    out = []
+    if isinstance(items, Mapping):
+        for val, label in items.items():
+            out.append((val, str(label), None))
+        return out
+    for item in items:
+        if isinstance(item, (tuple, list)):
+            if len(item) >= 3:
+                out.append((item[0], str(item[1]), item[2]))
+            elif len(item) == 2:
+                out.append((item[0], str(item[1]), None))
+            elif len(item) == 1:
+                out.append((item[0], str(item[0]), None))
+        else:
+            out.append((item, str(item), None))
+    return out
+
+
+class DropdownBinding:
+    """Two-way dropdown/select menu binding syncing a selected value with an object, dict, or Blender enum."""
+
+    def __init__(
+        self,
+        element_id: str,
+        items,
+        target,
+        prop_name: str,
+        *,
+        value_el_id: str = None,
+        placeholder: str = "Select...",
+        searchable: bool = False,
+        max_visible: int = 8,
+        on_change=None,
+    ):
+        self.element_id = str(element_id)
+        self.value_el_id = str(value_el_id) if value_el_id else self.element_id
+        self.items = _normalize_dropdown_items(items)
+        self.target = target
+        self.prop_name = prop_name
+        self.placeholder = str(placeholder or "Select...")
+        self.searchable = bool(searchable)
+        self.max_visible = max(2, int(max_visible))
+        self.on_change = on_change
+        self._cached_val = None
+
+    def get_value(self):
+        return _read_prop(self.target, self.prop_name, default=None)
+
+    def set_value(self, new_val):
+        wrote = _write_prop(self.target, self.prop_name, new_val)
+        if wrote or self.target is None:
+            self._cached_val = new_val
+            if self.on_change is not None:
+                _invoke_hook(self.on_change, new_val)
+        return new_val
+
+    def get_display_label(self, val=None) -> str:
+        cur = self.get_value() if val is None else val
+        for item_val, item_label, _icon in self.items:
+            if item_val == cur:
+                return item_label
+        if cur is not None and str(cur) != "":
+            return str(cur)
+        return self.placeholder
+
+    def sync(self, doc):
+        cur = self.get_value()
+        if cur != self._cached_val:
+            self._cached_val = cur
+            doc.set_text(self.value_el_id, self.get_display_label(cur))
+

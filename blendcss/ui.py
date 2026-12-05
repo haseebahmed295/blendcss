@@ -4,6 +4,7 @@ from collections.abc import Mapping
 
 from .widgets.binding import _read_prop, _write_prop, _default_operator_label, _merge_operator_props
 from .widgets.icons import svg_icon
+from .widgets.specialty import DEFAULT_ACCORDION_STORE
 
 _UNSET = object()
 _VOID_TAGS = frozenset({"img", "br", "hr", "input"})
@@ -348,6 +349,278 @@ DEFAULT_UI_CSS = """
     opacity: 0.45;
     cursor: not-allowed;
 }
+
+/* Text Inputs & Multiline Textareas */
+.bl-input-col {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.bl-input-label {
+    font-size: 11px;
+    color: var(--bl-text);
+}
+
+.bl-input-box {
+    display: block;
+    width: 100%;
+    min-height: 24px;
+    padding: 4px 8px;
+    border-radius: var(--bl-radius);
+    background-color: var(--bl-bg-inset);
+    border: 1px var(--bl-border-subtle);
+    color: var(--bl-text-title);
+    font-size: 11px;
+    cursor: text;
+    box-sizing: border-box;
+    overflow: hidden;
+}
+
+.bl-input-box:hover {
+    background-color: var(--bl-bg-inset-focus);
+}
+
+.bl-input-box.is-focused {
+    border: 1px var(--bl-accent);
+    background-color: var(--bl-bg-inset-focus);
+}
+
+.bl-textarea-box {
+    min-height: 62px;
+    line-height: 15px;
+    padding: 6px 8px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+}
+
+.bl-input-placeholder {
+    color: var(--bl-text-muted);
+}
+
+.bl-caret {
+    color: var(--bl-accent);
+    font-weight: 700;
+}
+
+.bl-caret-off {
+    color: transparent;
+}
+
+.bl-text-sel {
+    background-color: var(--bl-accent);
+    color: var(--bl-accent-text);
+}
+
+/* Dropdown / Select Trigger */
+.bl-dropdown-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.bl-dropdown-trigger {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex: 1;
+    min-width: 90px;
+    padding: 5px 8px;
+    border-radius: var(--bl-radius);
+    background-color: var(--bl-bg-button);
+    border: 1px var(--bl-border-subtle);
+    color: var(--bl-text-widget);
+    font-size: 11px;
+    cursor: pointer;
+    box-sizing: border-box;
+}
+
+.bl-dropdown-trigger:hover {
+    background-color: var(--bl-bg-button-hover);
+    color: var(--bl-text-title);
+}
+
+.bl-dropdown-trigger.is-open {
+    border: 1px var(--bl-accent);
+}
+
+.bl-dropdown-val {
+    font-size: 11px;
+    color: var(--bl-text-title);
+}
+
+/* Collapsible Accordion */
+.bl-accordion {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    border-radius: var(--bl-radius-panel);
+    background-color: var(--bl-bg-card);
+    border: 1px var(--bl-border-subtle);
+    margin-bottom: 6px;
+    box-sizing: border-box;
+    overflow: hidden;
+}
+
+.bl-accordion-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    width: 100%;
+    padding: 7px 9px;
+    background-color: var(--bl-bg-sub);
+    cursor: pointer;
+    box-sizing: border-box;
+}
+
+.bl-accordion-header:hover {
+    background-color: var(--bl-bg-button-hover);
+}
+
+.bl-accordion-left {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+}
+
+.bl-accordion-title {
+    font-size: 11px;
+    font-weight: 700;
+    color: var(--bl-text-title);
+}
+
+.bl-accordion-body {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+/* Color Picker, Curve Editor, Color Ramp */
+.bl-specialty-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.bl-specialty-hdr {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.bl-color-swatch {
+    width: 24px;
+    height: 16px;
+    border-radius: 3px;
+    border: 1px var(--bl-border-subtle);
+    cursor: pointer;
+    box-sizing: border-box;
+}
+
+.bl-color-hex {
+    font-family: "DejaVu Sans Mono", monospace;
+    font-size: 10px;
+    color: var(--bl-text-muted);
+}
+
+.bl-gpu-slot {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    cursor: crosshair;
+}
+
+.bl-mini-btn {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    padding: 3px 6px;
+    border-radius: 4px;
+    font-size: 9px;
+    font-weight: 600;
+    background-color: var(--bl-bg-button);
+    border: 1px var(--bl-border-subtle);
+    color: var(--bl-text-widget);
+    cursor: pointer;
+    box-sizing: border-box;
+}
+
+.bl-mini-btn:hover {
+    background-color: var(--bl-bg-button-hover);
+    color: var(--bl-text-title);
+}
+
+.bl-mini-btn.is-active {
+    background-color: var(--bl-accent);
+    color: var(--bl-accent-text);
+    border: 1px var(--bl-accent);
+}
+
+/* Drag-and-Drop Reorder List */
+.bl-reorder-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.bl-reorder-item {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    width: 100%;
+    padding: 5px 8px;
+    border-radius: var(--bl-radius);
+    background-color: var(--bl-bg-sub);
+    border: 1px var(--bl-border-subtle);
+    cursor: grab;
+    box-sizing: border-box;
+}
+
+.bl-reorder-item:hover {
+    background-color: var(--bl-bg-button-hover);
+}
+
+.bl-reorder-item.is-selected {
+    border: 1px var(--bl-accent);
+    background-color: var(--bl-bg-button);
+}
+
+.bl-reorder-item-left {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+}
+
+.bl-reorder-label {
+    font-size: 11px;
+    color: var(--bl-text-title);
+}
 """
 
 
@@ -611,6 +884,7 @@ class _ContainerMixin:
         id: str = None,
         cls: str = "",
         style=None,
+        extra_styles: dict = None,
         on_click=None,
         on: dict = None,
         visible: bool = True,
@@ -623,7 +897,7 @@ class _ContainerMixin:
         parent = self._target_parent()
         elem_id = str(id) if id else builder._next_id()
         merged_cls = _merge_classes(cls)
-        style_str = _format_style(style)
+        style_str = _format_style(style, **(extra_styles or {}))
         clean_attrs = {}
         if attrs:
             for k, v in attrs.items():
@@ -1483,6 +1757,615 @@ class _ContainerMixin:
             attrs=attrs,
         )
 
+    def grid(
+        self,
+        columns: str = "1fr 1fr",
+        *,
+        rows: str = None,
+        gap=6,
+        row_gap=None,
+        col_gap=None,
+        auto_rows: str = None,
+        id: str = None,
+        cls: str = "",
+        style=None,
+        visible: bool = True,
+        **attrs,
+    ) -> "UINode":
+        """CSS Grid container (`display: grid`) supporting `fr`, `px`, `%`, `repeat()`, `auto-fit`/`auto-fill`, and spans."""
+        extra = {
+            "display": "grid",
+            "grid-template-columns": str(columns),
+            "width": "100%",
+        }
+        if rows:
+            extra["grid-template-rows"] = str(rows)
+        if auto_rows:
+            extra["grid-auto-rows"] = str(auto_rows)
+        if gap is not None:
+            extra["gap"] = f"{gap}px" if isinstance(gap, (int, float)) else str(gap)
+        if row_gap is not None:
+            extra["row-gap"] = f"{row_gap}px" if isinstance(row_gap, (int, float)) else str(row_gap)
+        if col_gap is not None:
+            extra["column-gap"] = f"{col_gap}px" if isinstance(col_gap, (int, float)) else str(col_gap)
+        return self._create_node(
+            "div",
+            id=id,
+            cls=_merge_classes("bl-grid", cls),
+            style=style,
+            extra_styles=extra,
+            visible=visible,
+            attrs=attrs,
+        )
+
+    def text_input(
+        self,
+        label: str = None,
+        *,
+        value: str = None,
+        bind=None,
+        target=None,
+        prop: str = None,
+        placeholder: str = "",
+        multiline: bool = False,
+        rows: int = 3,
+        max_length: int = None,
+        read_only: bool = False,
+        on_change=None,
+        on_commit=None,
+        id: str = None,
+        cls: str = "",
+        style=None,
+        visible: bool = True,
+        **attrs,
+    ) -> "UINode":
+        """Editable single-line or multiline text input with cursor, selection, clipboard, and two-way binding."""
+        builder = self._get_builder()
+        b_target, b_prop, _ = _unpack_bind(bind, target, prop, None)
+        if b_target is None and b_prop is None:
+            b_target = {"_v": "" if value is None else str(value)}
+            b_prop = "_v"
+
+        cur_val = _read_prop(b_target, b_prop, default="" if value is None else str(value))
+        cur_str = "" if cur_val is None else str(cur_val)
+
+        wrapper = self._create_node(
+            "div",
+            id=id,
+            cls=_merge_classes("bl-input-col", cls),
+            style=style,
+            visible=visible,
+            attrs=attrs,
+        )
+        if label:
+            wrapper.label(label, cls="bl-input-label")
+
+        box_extra = {}
+        if multiline:
+            min_h = max(36, int(rows) * 16 + 12)
+            box_extra["min-height"] = f"{min_h}px"
+
+        box = wrapper._create_node(
+            "div",
+            id=builder._next_id(),
+            cls=_merge_classes("bl-input-box", "bl-textarea-box" if multiline else ""),
+            extra_styles=box_extra if box_extra else None,
+            text=cur_str if cur_str else placeholder,
+        )
+        builder._pending_bindings.append((
+            "text_input",
+            (
+                box.id,
+                b_target,
+                b_prop,
+                {
+                    "hit_id": box.id,
+                    "multiline": bool(multiline),
+                    "placeholder": str(placeholder or ""),
+                    "max_length": max_length,
+                    "read_only": bool(read_only),
+                    "on_change": on_change,
+                    "on_commit": on_commit,
+                },
+            ),
+            wrapper,
+        ))
+        return wrapper
+
+    def textarea(
+        self,
+        label: str = None,
+        *,
+        value: str = None,
+        bind=None,
+        target=None,
+        prop: str = None,
+        rows: int = 3,
+        placeholder: str = "",
+        max_length: int = None,
+        read_only: bool = False,
+        on_change=None,
+        on_commit=None,
+        id: str = None,
+        cls: str = "",
+        style=None,
+        visible: bool = True,
+        **attrs,
+    ) -> "UINode":
+        """Multiline editable textarea (`Enter` inserts newline, `Ctrl+Enter` commits, `Ctrl+C/X/V/A` supported)."""
+        return self.text_input(
+            label=label,
+            value=value,
+            bind=bind,
+            target=target,
+            prop=prop,
+            placeholder=placeholder,
+            multiline=True,
+            rows=rows,
+            max_length=max_length,
+            read_only=read_only,
+            on_change=on_change,
+            on_commit=on_commit,
+            id=id,
+            cls=cls,
+            style=style,
+            visible=visible,
+            **attrs,
+        )
+
+    def dropdown(
+        self,
+        items,
+        label: str = None,
+        *,
+        value=None,
+        bind=None,
+        target=None,
+        prop: str = None,
+        placeholder: str = "Select...",
+        searchable: bool = False,
+        max_visible: int = 8,
+        on_change=None,
+        id: str = None,
+        cls: str = "",
+        style=None,
+        visible: bool = True,
+        **attrs,
+    ) -> "UINode":
+        """Dropdown / select menu rendered as an unclipped floating overlay with keyboard & optional search."""
+        builder = self._get_builder()
+        b_target, b_prop, _ = _unpack_bind(bind, target, prop, None)
+        if b_target is None and b_prop is None:
+            b_target = {"_v": value}
+            b_prop = "_v"
+
+        row_node = self._create_node(
+            "div",
+            id=id,
+            cls=_merge_classes("bl-dropdown-row", cls),
+            style=style,
+            visible=visible,
+            attrs=attrs,
+        )
+        if label:
+            row_node.label(label, cls="bl-num-label")
+
+        trig = row_node._create_node(
+            "div",
+            id=builder._next_id(),
+            cls="bl-dropdown-trigger",
+        )
+        val_span = trig.span(placeholder, id=builder._next_id(), cls="bl-dropdown-val")
+        trig.icon("chevron-down", size=12)
+
+        builder._pending_bindings.append((
+            "dropdown",
+            (
+                trig.id,
+                list(items) if not isinstance(items, Mapping) else dict(items),
+                b_target,
+                b_prop,
+                {
+                    "value_el_id": val_span.id,
+                    "placeholder": placeholder,
+                    "searchable": bool(searchable),
+                    "max_visible": int(max_visible),
+                    "on_change": on_change,
+                },
+            ),
+            row_node,
+        ))
+        return row_node
+
+    select = dropdown
+
+    def accordion(
+        self,
+        title: str,
+        *,
+        open: bool = False,
+        bind=None,
+        target=None,
+        prop: str = None,
+        group: str = None,
+        subtitle: str = None,
+        icon: str = None,
+        badge: str = None,
+        badge_variant: str = "default",
+        key: str = None,
+        on_toggle=None,
+        id: str = None,
+        cls: str = "",
+        style=None,
+        visible: bool = True,
+        **attrs,
+    ) -> "UINode":
+        """Collapsible accordion container usable as a `with ui.accordion(...):` context manager."""
+        builder = self._get_builder()
+        b_target, b_prop, _ = _unpack_bind(bind, target, prop, None)
+        acc_key = str(key or id or f"{group or ''}:{title}")
+
+        if b_target is not None and b_prop is not None:
+            is_open = bool(_read_prop(b_target, b_prop, default=open))
+        else:
+            is_open = DEFAULT_ACCORDION_STORE.get(acc_key, default=bool(open), group=group)
+
+        wrap = self._create_node(
+            "div",
+            id=id,
+            cls=_merge_classes("bl-accordion", "is-open" if is_open else "", cls),
+            style=style,
+            visible=visible,
+            attrs=attrs,
+        )
+        hdr = wrap._create_node("div", id=builder._next_id(), cls="bl-accordion-header")
+        left = hdr._create_node("div", id=builder._next_id(), cls="bl-accordion-left")
+        left.icon("chevron-down" if is_open else "chevron-right", size=12)
+        if icon:
+            left.icon(icon, size=13)
+        left.span(str(title), cls="bl-accordion-title")
+        if subtitle:
+            left.span(str(subtitle), cls="bl-card-subtitle")
+        if badge:
+            hdr.badge(str(badge), variant=badge_variant)
+
+        body = wrap._create_node(
+            "div",
+            id=builder._next_id(),
+            cls="bl-accordion-body",
+            visible=is_open,
+        )
+
+        def _on_hdr_click():
+            if b_target is not None and b_prop is not None:
+                cur = bool(_read_prop(b_target, b_prop, default=is_open))
+                nxt = not cur
+                _write_prop(b_target, b_prop, nxt)
+            else:
+                nxt = DEFAULT_ACCORDION_STORE.toggle(acc_key, group=group)
+            if body._doc is not None:
+                body._doc.set_visible(body.id, nxt, display="flex")
+                body._doc.set_class(wrap.id, "is-open", nxt)
+                body._doc.tag_update()
+            if on_toggle is not None:
+                try:
+                    on_toggle(nxt)
+                except TypeError:
+                    on_toggle()
+
+        builder._pending_events.append((hdr.id, "click", _on_hdr_click))
+        return body
+
+    def color_picker(
+        self,
+        label: str = None,
+        *,
+        bind=None,
+        target=None,
+        prop: str = None,
+        alpha: bool = True,
+        height: int = 128,
+        expanded: bool = True,
+        on_change=None,
+        id: str = None,
+        cls: str = "",
+        style=None,
+        visible: bool = True,
+        **attrs,
+    ) -> "UINode":
+        """Interactive Blender-style GPU HSV Color Wheel + Value/Alpha bars with swatch & Hex readout."""
+        builder = self._get_builder()
+        b_target, b_prop, _ = _unpack_bind(bind, target, prop, None)
+        if b_target is None and b_prop is None:
+            b_target = {"_c": (0.28, 0.45, 0.70, 1.0)}
+            b_prop = "_c"
+
+        wrap = self._create_node(
+            "div",
+            id=id,
+            cls=_merge_classes("bl-specialty-wrap", cls),
+            style=style,
+            visible=visible,
+            attrs=attrs,
+        )
+        hdr = wrap._create_node("div", id=builder._next_id(), cls="bl-specialty-hdr")
+        hdr.span(str(label or "Color"), cls="bl-num-label")
+        right = hdr.row(gap=6, align="center")
+        hex_el = right.span("#4772B3", id=builder._next_id(), cls="bl-color-hex")
+        swatch = right._create_node("div", id=builder._next_id(), cls="bl-color-swatch")
+
+        slot = wrap._create_node(
+            "div",
+            id=builder._next_id(),
+            cls="bl-gpu-slot",
+            extra_styles={"height": f"{int(height)}px"},
+            visible=bool(expanded),
+        )
+
+        # Clicking swatch toggles wheel visibility when compact
+        def _toggle_wheel():
+            if slot._doc is not None:
+                is_vis = not slot._doc.is_class_set(slot.id, "bl-hidden")
+                slot._doc.set_visible(slot.id, not is_vis, display="block")
+
+        builder._pending_events.append((swatch.id, "click", _toggle_wheel))
+        builder._pending_bindings.append((
+            "color_picker",
+            (
+                slot.id,
+                b_target,
+                b_prop,
+                {
+                    "swatch_id": swatch.id,
+                    "hex_id": hex_el.id,
+                    "alpha": bool(alpha),
+                    "on_change": on_change,
+                },
+            ),
+            wrap,
+        ))
+        return wrap
+
+    def curve_editor(
+        self,
+        label: str = None,
+        *,
+        bind=None,
+        target=None,
+        prop: str = None,
+        curve_index: int = 0,
+        height: int = 136,
+        mode: str = "SMOOTH",
+        show_toolbar: bool = True,
+        on_change=None,
+        id: str = None,
+        cls: str = "",
+        style=None,
+        visible: bool = True,
+        **attrs,
+    ) -> "UINode":
+        """Interactive GPU 2D spline curve editor (click to add, drag to move, right-click to remove)."""
+        builder = self._get_builder()
+        b_target, b_prop, _ = _unpack_bind(bind, target, prop, None)
+        if b_target is None and b_prop is None:
+            b_target = {"_pts": [(0.0, 0.0), (0.5, 0.5), (1.0, 1.0)]}
+            b_prop = "_pts"
+
+        wrap = self._create_node(
+            "div",
+            id=id,
+            cls=_merge_classes("bl-specialty-wrap", cls),
+            style=style,
+            visible=visible,
+            attrs=attrs,
+        )
+        if label or show_toolbar:
+            hdr = wrap._create_node("div", id=builder._next_id(), cls="bl-specialty-hdr")
+            hdr.span(str(label or "Curve"), cls="bl-num-label")
+            if show_toolbar:
+                tb = hdr.row(gap=4, align="center")
+                btn_del = tb._create_node("div", id=builder._next_id(), cls="bl-mini-btn", text="Del")
+                btn_rst = tb._create_node("div", id=builder._next_id(), cls="bl-mini-btn", text="Reset")
+                builder._pending_events.append((
+                    btn_del.id, "click",
+                    lambda: wrap._binding.delete_selected(wrap._doc) if wrap._binding else None,
+                ))
+                builder._pending_events.append((
+                    btn_rst.id, "click",
+                    lambda: wrap._binding.reset(wrap._doc) if wrap._binding else None,
+                ))
+
+        slot = wrap._create_node(
+            "div",
+            id=builder._next_id(),
+            cls="bl-gpu-slot",
+            extra_styles={"height": f"{int(height)}px"},
+        )
+        builder._pending_bindings.append((
+            "curve_editor",
+            (
+                slot.id,
+                b_target,
+                b_prop,
+                {
+                    "curve_index": int(curve_index),
+                    "mode": str(mode or "SMOOTH"),
+                    "on_change": on_change,
+                },
+            ),
+            wrap,
+        ))
+        return wrap
+
+    def color_ramp(
+        self,
+        label: str = None,
+        *,
+        bind=None,
+        target=None,
+        prop: str = None,
+        height: int = 44,
+        interpolation: str = "LINEAR",
+        show_toolbar: bool = True,
+        on_change=None,
+        on_select=None,
+        id: str = None,
+        cls: str = "",
+        style=None,
+        visible: bool = True,
+        **attrs,
+    ) -> "UINode":
+        """Interactive GPU multi-stop Gradient / Color Ramp editor (click bar to add, drag stops)."""
+        builder = self._get_builder()
+        b_target, b_prop, _ = _unpack_bind(bind, target, prop, None)
+        if b_target is None and b_prop is None:
+            b_target = {"_stops": [(0.0, (0.08, 0.12, 0.22, 1.0)), (1.0, (0.28, 0.65, 0.98, 1.0))]}
+            b_prop = "_stops"
+
+        wrap = self._create_node(
+            "div",
+            id=id,
+            cls=_merge_classes("bl-specialty-wrap", cls),
+            style=style,
+            visible=visible,
+            attrs=attrs,
+        )
+        swatch_id = None
+        pos_id = None
+        if label or show_toolbar:
+            hdr = wrap._create_node("div", id=builder._next_id(), cls="bl-specialty-hdr")
+            hdr.span(str(label or "Color Ramp"), cls="bl-num-label")
+            if show_toolbar:
+                tb = hdr.row(gap=4, align="center")
+                pos_el = tb.span("0.00", id=builder._next_id(), cls="bl-color-hex")
+                sw_el = tb._create_node("div", id=builder._next_id(), cls="bl-color-swatch")
+                swatch_id = sw_el.id
+                pos_id = pos_el.id
+                btn_add = tb._create_node("div", id=builder._next_id(), cls="bl-mini-btn", text="+")
+                btn_rem = tb._create_node("div", id=builder._next_id(), cls="bl-mini-btn", text="-")
+                btn_flip = tb._create_node("div", id=builder._next_id(), cls="bl-mini-btn", text="Flip")
+                builder._pending_events.append((
+                    btn_add.id, "click",
+                    lambda: wrap._binding.add_stop(doc=wrap._doc) if wrap._binding else None,
+                ))
+                builder._pending_events.append((
+                    btn_rem.id, "click",
+                    lambda: wrap._binding.remove_selected(doc=wrap._doc) if wrap._binding else None,
+                ))
+                builder._pending_events.append((
+                    btn_flip.id, "click",
+                    lambda: wrap._binding.flip(doc=wrap._doc) if wrap._binding else None,
+                ))
+
+        slot = wrap._create_node(
+            "div",
+            id=builder._next_id(),
+            cls="bl-gpu-slot",
+            extra_styles={"height": f"{int(height)}px"},
+        )
+        builder._pending_bindings.append((
+            "color_ramp",
+            (
+                slot.id,
+                b_target,
+                b_prop,
+                {
+                    "interpolation": str(interpolation or "LINEAR"),
+                    "swatch_id": swatch_id,
+                    "pos_id": pos_id,
+                    "on_change": on_change,
+                    "on_select": on_select,
+                },
+            ),
+            wrap,
+        ))
+        return wrap
+
+    def reorder_list(
+        self,
+        items=None,
+        *,
+        bind=None,
+        target=None,
+        prop: str = None,
+        selected_bind=None,
+        label_fn=None,
+        badge_fn=None,
+        on_reorder=None,
+        on_select=None,
+        id: str = None,
+        cls: str = "",
+        style=None,
+        visible: bool = True,
+        **attrs,
+    ) -> "UINode":
+        """Drag-and-drop reorderable vertical list bound to a Python list or Blender CollectionProperty."""
+        builder = self._get_builder()
+        b_target, b_prop, _ = _unpack_bind(bind, target, prop, None)
+        sel_target, sel_prop, _ = _unpack_bind(selected_bind, None, None, None)
+
+        if items is None and b_target is not None and b_prop is not None:
+            items = _read_prop(b_target, b_prop, default=[]) or []
+        elif items is None:
+            items = []
+
+        if b_target is None and b_prop is None:
+            b_target = {"_items": list(items)}
+            b_prop = "_items"
+
+        sel_idx = _read_prop(sel_target, sel_prop, default=None) if (sel_target is not None and sel_prop) else None
+
+        container = self._create_node(
+            "div",
+            id=id,
+            cls=_merge_classes("bl-reorder-list", cls),
+            style=style,
+            visible=visible,
+            attrs=attrs,
+        )
+        item_ids = []
+        for idx, item in enumerate(items):
+            if label_fn is not None:
+                lbl = str(label_fn(item))
+            elif isinstance(item, Mapping):
+                lbl = str(item.get("label", item.get("name", item)))
+            elif hasattr(item, "name"):
+                lbl = str(item.name)
+            else:
+                lbl = str(item)
+
+            row_el = container._create_node(
+                "div",
+                id=builder._next_id(),
+                cls=_merge_classes("bl-reorder-item", "is-selected" if idx == sel_idx else ""),
+            )
+            left = row_el._create_node("div", id=builder._next_id(), cls="bl-reorder-item-left")
+            left.icon("grip", size=12)
+            left.span(lbl, cls="bl-reorder-label")
+            if badge_fn is not None:
+                b_txt = badge_fn(item)
+                if b_txt:
+                    row_el.badge(str(b_txt))
+            item_ids.append(row_el.id)
+
+        builder._pending_bindings.append((
+            "reorder_list",
+            (
+                container.id,
+                item_ids,
+                b_target,
+                b_prop,
+                {
+                    "selected_target": sel_target,
+                    "selected_prop": sel_prop,
+                    "on_reorder": on_reorder,
+                    "on_select": on_select,
+                },
+            ),
+            container,
+        ))
+        return container
+
 
 class UINode(ElementHandle, _ContainerMixin):
     """HTML element node usable as a `with` context manager, chained container, and live DOM handle."""
@@ -1816,6 +2699,8 @@ class UIBuilder(_ContainerMixin):
                     op_kw.get("disabled_class", "is-disabled"),
                     op_kw.get("sync_poll", True),
                 ))
+            elif kind == "reorder_list":
+                bind_sig.append((kind, args[0], tuple(args[1])))
             else:
                 bind_sig.append((kind, args[0]))
 
@@ -1826,8 +2711,16 @@ class UIBuilder(_ContainerMixin):
         """Patches changed text, classes, inline styles, attrs, visibility, bindings, and events in-place."""
         bound_text_ids = set()
         for kind, args, _ in self._pending_bindings:
-            if kind in ("number", "text"):
+            if kind in ("number", "text", "text_input"):
                 bound_text_ids.add(args[0])
+            elif kind == "dropdown":
+                bound_text_ids.add(args[4].get("value_el_id", args[0]))
+            elif kind == "color_picker":
+                if args[3].get("hex_id"):
+                    bound_text_ids.add(args[3]["hex_id"])
+            elif kind == "color_ramp":
+                if args[3].get("pos_id"):
+                    bound_text_ids.add(args[3]["pos_id"])
 
         for old_n, new_n in zip(self._all_nodes, new_builder._all_nodes):
             if isinstance(old_n, RawNode) or old_n._renderer is not None:
@@ -1929,6 +2822,51 @@ class UIBuilder(_ContainerMixin):
                 b.context_override = op_kw.get("context_override", "AUTO")
                 b.on_done = op_kw.get("on_done")
                 b.on_error = op_kw.get("on_error")
+            elif kind == "text_input":
+                _eid, target, prop_name, ti_kw = new_args
+                b.target = target
+                b.prop_name = prop_name
+                b.placeholder = ti_kw.get("placeholder", "")
+                b.read_only = bool(ti_kw.get("read_only", False))
+                b.on_change = ti_kw.get("on_change")
+                b.on_commit = ti_kw.get("on_commit")
+            elif kind == "dropdown":
+                from .widgets.binding import _normalize_dropdown_items
+                _eid, dd_items, target, prop_name, dd_kw = new_args
+                b.items = _normalize_dropdown_items(dd_items)
+                b.target = target
+                b.prop_name = prop_name
+                b.placeholder = dd_kw.get("placeholder", "Select...")
+                b.searchable = bool(dd_kw.get("searchable", False))
+                b.on_change = dd_kw.get("on_change")
+            elif kind == "color_picker":
+                _cid, target, prop_name, cp_kw = new_args
+                b.target = target
+                b.prop_name = prop_name
+                b.alpha = bool(cp_kw.get("alpha", True))
+                b.on_change = cp_kw.get("on_change")
+            elif kind == "curve_editor":
+                _cid, target, prop_name, ce_kw = new_args
+                b.target = target
+                b.prop_name = prop_name
+                b.mode = str(ce_kw.get("mode", "SMOOTH")).upper()
+                b.on_change = ce_kw.get("on_change")
+            elif kind == "color_ramp":
+                _cid, target, prop_name, cr_kw = new_args
+                b.target = target
+                b.prop_name = prop_name
+                b.interpolation = str(cr_kw.get("interpolation", "LINEAR")).upper()
+                b.on_change = cr_kw.get("on_change")
+                b.on_select = cr_kw.get("on_select")
+            elif kind == "reorder_list":
+                _cid, item_ids, target, prop_name, rl_kw = new_args
+                b.item_ids = list(item_ids)
+                b.target = target
+                b.prop_name = prop_name
+                b.selected_target = rl_kw.get("selected_target")
+                b.selected_prop = rl_kw.get("selected_prop")
+                b.on_reorder = rl_kw.get("on_reorder")
+                b.on_select = rl_kw.get("on_select")
 
         # Refresh event callback closures in-place without registering duplicate listeners
         for slot, (_eid, _ev_type, new_cb) in zip(self._event_slots, new_builder._pending_events):
@@ -1954,6 +2892,24 @@ class UIBuilder(_ContainerMixin):
             elif kind == "operator":
                 elem_id, op_ref, op_kw = args
                 b = doc.bind_operator(elem_id, op_ref, **op_kw)
+            elif kind == "text_input":
+                elem_id, target, prop_name, ti_kw = args
+                b = doc.bind_text_input(elem_id, target, prop_name, **ti_kw)
+            elif kind == "dropdown":
+                elem_id, dd_items, target, prop_name, dd_kw = args
+                b = doc.bind_dropdown(elem_id, dd_items, target, prop_name, **dd_kw)
+            elif kind == "color_picker":
+                canvas_id, target, prop_name, cp_kw = args
+                b = doc.bind_color_picker(canvas_id, target, prop_name, **cp_kw)
+            elif kind == "curve_editor":
+                canvas_id, target, prop_name, ce_kw = args
+                b = doc.bind_curve_editor(canvas_id, target, prop_name, **ce_kw)
+            elif kind == "color_ramp":
+                canvas_id, target, prop_name, cr_kw = args
+                b = doc.bind_color_ramp(canvas_id, target, prop_name, **cr_kw)
+            elif kind == "reorder_list":
+                container_id, item_ids, target, prop_name, rl_kw = args
+                b = doc.bind_reorder_list(container_id, item_ids, target, prop_name, **rl_kw)
             else:
                 continue
             if target_node is not None:

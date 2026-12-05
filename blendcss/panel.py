@@ -243,10 +243,16 @@ class Panel:
         return base_dir, html_path, css_path, rml_content, css_content
 
     def _sync_immediate_draw(self, context):
-        """Reconciles `draw(self, ui, context)` on Blender redraws without breaking active drags."""
+        """Reconciles `draw(self, ui, context)` on Blender redraws without breaking active edits/drags."""
         if not type(self)._has_custom_draw() or self._doc is None:
             return
-        if self._doc._scrub_binding is not None or self._doc._edit_binding is not None:
+        if (
+            self._doc._scrub_binding is not None
+            or self._doc._edit_binding is not None
+            or getattr(self._doc, "_text_edit_binding", None) is not None
+            or getattr(self._doc, "_active_dropdown", None) is not None
+            or getattr(self._doc, "_active_specialty_drag", None) is not None
+        ):
             return
 
         new_builder = UIBuilder()
@@ -374,20 +380,36 @@ class Panel:
         return entry["bpy_cls"] if entry else None
 
 
+def _resolve_panel_space_region(cls):
+    sp = str(getattr(cls, "space_type", "VIEW_3D") or "VIEW_3D").strip().upper()
+    # If subclass overrode space_type='PROPERTIES' without overriding region_type, default to 'WINDOW'
+    has_explicit_region = "region_type" in cls.__dict__
+    if sp == "PROPERTIES" and not has_explicit_region:
+        rg = "WINDOW"
+    else:
+        rg = str(getattr(cls, "region_type", "UI") or "UI").strip().upper()
+    return (sp, rg)
+
+
 def _build_bpy_panel_class(cls: type, instance: Panel, canvas: GpuCanvas, bl_idname: str):
     panel_label = str(cls.label or cls.__name__)
+    sp, rg = _resolve_panel_space_region(cls)
     holder = {"cls": cls, "instance": instance, "canvas": canvas}
     attrs = {
         "bl_label": panel_label,
         "bl_idname": bl_idname,
-        "bl_space_type": str(cls.space_type or 'VIEW_3D'),
-        "bl_region_type": str(cls.region_type or 'UI'),
-        "bl_category": str(cls.category or cls.addon_id or "blendcss"),
+        "bl_space_type": sp,
+        "bl_region_type": rg,
         "_blendcss_holder": holder,
         "canvas": canvas,
     }
+    # Blender only uses bl_category on tabbed sidebar regions ('UI', 'TOOLS')
+    if rg != "WINDOW":
+        attrs["bl_category"] = str(cls.category or cls.addon_id or "blendcss")
     if getattr(cls, "context", ""):
         attrs["bl_context"] = str(cls.context)
+    elif sp == "PROPERTIES":
+        attrs["bl_context"] = "scene"
     if getattr(cls, "parent_id", ""):
         attrs["bl_parent_id"] = str(cls.parent_id)
     if getattr(cls, "options", None):
@@ -469,11 +491,14 @@ def register(*panel_classes):
         bpy_cls = None
 
         try:
+            sp, rg = _resolve_panel_space_region(cls)
             canvas = mgr.create_canvas(
-                category=str(cls.category or addon_key),
+                category="" if rg == "WINDOW" else str(cls.category or addon_key),
                 panel_label=panel_label,
                 panel_idname=bl_idname,
                 min_height=float(getattr(cls, "min_height", 100.0)),
+                space_type=sp,
+                region_type=rg,
             )
             instance = cls.mount_to_canvas(canvas, manager=mgr)
             bpy_cls = _build_bpy_panel_class(cls, instance, canvas, bl_idname)

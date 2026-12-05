@@ -12,6 +12,8 @@ Under the hood, `blendcss` uses **RmlUi 6.4** (a lightweight C++ HTML/CSS engine
 | `:root { --my-color: #fff; }` | Translates `:root` to RmlUi's root selector automatically |
 | `background: linear-gradient(...)` | Rewrites `linear-gradient`, `radial-gradient`, `conic-gradient`, and `repeating-*` variants into RmlUi shader/decorator syntax |
 | `font-weight: semibold;` | Maps named keywords (`thin`, `light`, `medium`, `semibold`, `extrabold`, `black`) to numeric weights (`100`–`900`) |
+| `display: grid; grid-template-columns: ...` | Solves responsive CSS Grid tracks (`fr`, `px`, `%`, `minmax()`, `repeat(auto-fit/fill, ...)`) and `grid-column`/`grid-row` spans automatically |
+| `@keyframes`, `animation:`, `transition:` | Translates standard CSS timing functions (`ease`, `ease-in-out`, `cubic-bezier(...)`), `ms` durations, and longhands to RmlUi RCSS and ticks at 60 FPS on demand |
 | `@font-face { ... }` | Extracts and registers the font file with FreeType automatically |
 | `cursor: pointer;` | Maps 25+ CSS cursors to Blender's native window cursors (`HAND_POINT`, `SCROLL_X`, `TEXT`, `STOP`, etc.) |
 
@@ -38,7 +40,8 @@ If you have a very tall or animation-heavy panel and want lower GPU fill cost, y
 
 Because RmlUi is a focused UI engine rather than a full browser, keep these differences in mind:
 
-- **Use Flexbox, not CSS Grid**: `display: flex`, `flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `gap`, and `flex: 1` are fully supported. `display: grid` is not supported.
+- **CSS Grid & Flexbox**: Both Flexbox (`display: flex`) and CSS Grid (`display: grid`, `fr`, `repeat()`, `auto-fit`/`auto-fill`, `minmax()`, `grid-column`/`grid-row` spans) are supported.
+- **CSS Animations & Transitions**: `@keyframes`, `animation*`, and `transition*` animate smoothly at 60 FPS while active and automatically pause when idle. Note that RmlUi animates layout, opacity, and color properties natively; CSS `transform` matrices are not yet baked by the render interface.
 - **Border shorthand omits `solid`**: Write `border: 1px var(--bl-border-subtle);` instead of `border: 1px solid ...`.
 - **Alpha in `rgba()` is `0–255`**: RmlUi expects `rgba(255, 255, 255, 128)` (0–255 alpha) or 8-digit hex `#ffffff80`.
 - **SVG tinting uses `image-color`**: Style inline `<svg>` icons with `image-color: var(--bl-accent);` rather than `fill` or `color`.

@@ -12,8 +12,8 @@
 | `category` | `str` | `"blendcss"` | N-Panel sidebar tab name (`bl_category`). |
 | `label` | `str` | `""` | Panel header title (`bl_label`). Defaults to the class name if empty. |
 | `idname` | `str` | `""` | Optional explicit `bl_idname`. Auto-synthesized as `<ADDON>_PT_<class>` when empty. |
-| `space_type` | `str` | `'VIEW_3D'` | Blender editor space (`bl_space_type`). |
-| `region_type` | `str` | `'UI'` | Blender region type (`bl_region_type`). |
+| `space_type` | `str` | `'VIEW_3D'` | Blender editor space (`'VIEW_3D'`, `'NODE_EDITOR'`, `'IMAGE_EDITOR'`, `'PROPERTIES'`, `'TEXT_EDITOR'`, `'SEQUENCE_EDITOR'`, `'CLIP_EDITOR'`, `'GRAPH_EDITOR'`, `'DOPESHEET_EDITOR'`, `'NLA_EDITOR'`, `'OUTLINER'`, `'FILE_BROWSER'`, `'SPREADSHEET'`). |
+| `region_type` | `str` | `'UI'` | Blender region type (`'UI'` for N-Panels; automatically defaults to `'WINDOW'` when `space_type = 'PROPERTIES'`). |
 | `context` | `str` | `""` | Optional `bl_context` (e.g. `"objectmode"`, `"mesh_edit"`). |
 | `parent_id` | `str` | `""` | Optional parent panel `bl_idname` to nest as a sub-panel. |
 | `options` | `set` | `set()` | Optional `bl_options` (e.g. `{'DEFAULT_CLOSED'}`). |
@@ -90,3 +90,29 @@ Decorator that binds a `Panel` method to a DOM element event on mount and after 
 def handle_export(self):
     print("Export clicked")
 ```
+
+---
+
+## Floating Popovers (`class blendcss.Popover`)
+
+`blendcss.Popover` renders a floating hardware-accelerated HTML/CSS window over any Blender editor (`WINDOW` `POST_PIXEL`), sharing the same declarative API as `Panel` (`draw(self, ui, context)`, `build(self, ui)`, `html`, `css`, `@blendcss.on`, and two-way bindings).
+
+### Attributes
+
+| Attribute | Type | Default | Description |
+|---|---|---|---|
+| `title` | `str` | `""` | Header bar title text. |
+| `width` / `height` / `max_height` | `int` | `280` / `240` / `560` | Logical dimensions in px (scaled by Blender HiDPI). |
+| `space_type` | `str \| None` | `None` | Target Blender editor (`None` auto-detects the active area). |
+| `anchor` | `str` | `"mouse"` | Placement mode: `"mouse"` or `"center"`. |
+| `draggable` | `bool` | `True` | Allows dragging the popover by its title bar. |
+| `show_header` | `bool` | `True` | Renders a title bar with a close button. |
+| `close_on_outside_click` | `bool` | `True` | Closes automatically when clicking outside the popover. |
+| `close_on_escape` | `bool` | `True` | Closes when pressing `Esc` (unless an inner editor/dropdown consumes it first). |
+
+### Methods
+
+- `MyPopover.open(x=None, y=None, anchor=None, space_type=None) -> Popover`
+- `MyPopover.toggle(x=None, y=None, anchor=None, space_type=None)`
+- `MyPopover.close_active()` / `self.close()`
+- `blendcss.close_all_popovers()` — Closes every open popover (recommended in `unregister()`).

@@ -25,13 +25,17 @@ from .core import (
     shutdown_rmlui,
 )
 
-# Declarative Panel & UI Builder API
+# Declarative Panel, Popover & UI Builder API
 from .panel import (
     Panel,
     on,
     register,
     unregister,
     get_panel,
+)
+from .popover import (
+    Popover,
+    close_all_popovers,
 )
 from .ui import (
     UIBuilder,
@@ -51,7 +55,16 @@ from .widgets import (
     ToggleBinding,
     ChoiceBinding,
     TextBinding,
+    TextInputBinding,
+    DropdownBinding,
     OperatorBinding,
+    ColorBinding,
+    CurveBinding,
+    ColorRampBinding,
+    ReorderListBinding,
+    evaluate_curve,
+    evaluate_ramp,
+    parse_hex_color,
     resolve_operator,
     get_operator_info,
     safe_eval_math,
@@ -65,10 +78,12 @@ from .widgets import (
     normalize_svg,
 )
 
-__version__ = "2.0.0"
+__version__ = "2.1.0"
 __all__ = [
-    # High-Level Panel & UI Builder API
+    # High-Level Panel, Popover & UI Builder API
     "Panel",
+    "Popover",
+    "close_all_popovers",
     "on",
     "register",
     "unregister",
@@ -104,7 +119,16 @@ __all__ = [
     "ToggleBinding",
     "ChoiceBinding",
     "TextBinding",
+    "TextInputBinding",
+    "DropdownBinding",
     "OperatorBinding",
+    "ColorBinding",
+    "CurveBinding",
+    "ColorRampBinding",
+    "ReorderListBinding",
+    "evaluate_curve",
+    "evaluate_ramp",
+    "parse_hex_color",
     "resolve_operator",
     "get_operator_info",
     "safe_eval_math",
