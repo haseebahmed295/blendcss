@@ -38,6 +38,7 @@
 
 ### Layout & Box Model
 - **Flexbox**: `display: flex`, `flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `align-self`, `gap`, `flex`, `flex-grow`, `flex-shrink`
+- **CSS Grid**: `display: grid`, `display: inline-grid`, `grid-template-columns`, `grid-template-rows`, `grid-auto-rows`, `gap`, `row-gap`, `column-gap`, `fr`, `minmax()`, `repeat(N | auto-fit | auto-fill, ...)`, `grid-column`, `grid-row`, `grid-area` (`span N`, `start / end`, `1 / -1`)
 - **Box Model**: `width`, `height`, `min-width`, `max-width`, `min-height`, `max-height`, `margin`, `padding`, `box-sizing: border-box`, `overflow: hidden`
 - **Positioning**: `position: relative | absolute`, `top`, `right`, `bottom`, `left`, `z-index`
 
