@@ -41,3 +41,7 @@ cpp_bind/Cpp_compile/build/
 docs/node_modules/
 docs/.vitepress/dist/
 docs/.vitepress/cache/
+
+# Local packaged addon builds & vendored copies
+*.zip
+blendcss_ui_tester/blendcss/
