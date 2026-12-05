@@ -126,6 +126,28 @@ BUILTIN_ICONS: dict[str, str] = {
         '<polyline points="21 15 16 10 5 21"/>'
         "</svg>"
     ),
+    "chevron-down": (
+        f"<svg {_LUCIDE_ATTRS}>"
+        '<polyline points="6 9 12 15 18 9"/>'
+        "</svg>"
+    ),
+    "chevron-up": (
+        f"<svg {_LUCIDE_ATTRS}>"
+        '<polyline points="18 15 12 9 6 15"/>'
+        "</svg>"
+    ),
+    "search": (
+        f"<svg {_LUCIDE_ATTRS}>"
+        '<circle cx="11" cy="11" r="7"/>'
+        '<line x1="21" y1="21" x2="16.65" y2="16.65"/>'
+        "</svg>"
+    ),
+    "x": (
+        f"<svg {_LUCIDE_ATTRS}>"
+        '<line x1="18" y1="6" x2="6" y2="18"/>'
+        '<line x1="6" y1="6" x2="18" y2="18"/>'
+        "</svg>"
+    ),
 }
 
 

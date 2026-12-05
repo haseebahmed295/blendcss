@@ -1,5 +1,6 @@
 import os
 import re
+import time
 import html as _html_mod
 import inspect
 import math
@@ -14,10 +15,13 @@ from .binding import (
     ToggleBinding,
     ChoiceBinding,
     TextBinding,
+    TextInputBinding,
+    DropdownBinding,
     OperatorBinding,
     _merge_operator_props,
     safe_eval_math,
 )
+from .dropdown import DropdownOverlay
 from .css_shaders import CssEffectsState
 from .theme import BlenderTheme
 from ..core.rmlui_bridge import (
@@ -230,6 +234,20 @@ class UICssDocument(UIElement):
         self._edit_binding = None
         self._edit_buffer = ""
 
+        # Editable Text Input / Multiline Textarea state
+        self._text_input_bindings = {}
+        self._pending_text_input_binding = None
+        self._text_edit_binding = None
+        self._text_edit_buffer = ""
+        self._text_edit_cursor = 0
+        self._text_edit_sel_anchor = None
+        self._caret_blink_last = 0.0
+        self._caret_visible = True
+
+        # Floating Dropdown Menu state
+        self._dropdown_bindings = {}
+        self._active_dropdown = None
+
         self._last_vertex_bytes = b""
         self._last_frame_sig = None
         self._destroyed = False
@@ -250,10 +268,18 @@ class UICssDocument(UIElement):
                 self._commit_inline_edit()
             except Exception:
                 pass
+        if self._text_edit_binding:
+            try:
+                self._commit_text_edit()
+            except Exception:
+                pass
+        self._active_dropdown = None
         if UICssDocument._ACTIVE_CURSOR_OWNER is self:
             self.restore_cursor(owner=self)
         self.bindings.clear()
         self._reactive_bindings.clear()
+        self._text_input_bindings.clear()
+        self._dropdown_bindings.clear()
         self._hidden_displays.clear()
 
         if self._document and self._document.is_valid():
@@ -1370,13 +1396,114 @@ class UICssDocument(UIElement):
         self._reactive_bindings.append(b)
         return b
 
+    def bind_text_input(
+        self,
+        element_id: str,
+        target,
+        prop_name: str,
+        *,
+        hit_id: str = None,
+        multiline: bool = False,
+        placeholder: str = "",
+        max_length: int = None,
+        read_only: bool = False,
+        on_change=None,
+        on_commit=None,
+    ) -> TextInputBinding:
+        """Binds an editable single-line or multiline text field to an object/RNA/dict string property."""
+        b = TextInputBinding(
+            element_id=element_id,
+            target=target,
+            prop_name=prop_name,
+            hit_id=hit_id,
+            multiline=multiline,
+            placeholder=placeholder,
+            max_length=max_length,
+            read_only=read_only,
+            on_change=on_change,
+            on_commit=on_commit,
+        )
+        self._text_input_bindings[element_id] = b
+        cur = b.get_value()
+        b._cached_val = cur
+        self._render_text_input_idle(b, cur)
+
+        target_hit_id = hit_id or element_id
+        def _on_ti_mousedown():
+            if self._text_input_bindings.get(element_id) is b and not b.read_only:
+                self._pending_text_input_binding = b
+        self.on(target_hit_id, "mousedown", _on_ti_mousedown)
+        return b
+
+    def bind_dropdown(
+        self,
+        element_id: str,
+        items,
+        target,
+        prop_name: str,
+        *,
+        value_el_id: str = None,
+        placeholder: str = "Select...",
+        searchable: bool = False,
+        max_visible: int = 8,
+        on_change=None,
+    ) -> DropdownBinding:
+        """Binds a dropdown trigger element to an unclipped floating select menu."""
+        b = DropdownBinding(
+            element_id=element_id,
+            items=items,
+            target=target,
+            prop_name=prop_name,
+            value_el_id=value_el_id,
+            placeholder=placeholder,
+            searchable=searchable,
+            max_visible=max_visible,
+            on_change=on_change,
+        )
+        self._dropdown_bindings[element_id] = b
+        self._reactive_bindings.append(b)
+        cur = b.get_value()
+        b._cached_val = cur
+        self.set_text(b.value_el_id, b.get_display_label(cur))
+
+        def _on_dd_click():
+            if self._active_dropdown is not None and self._active_dropdown.binding is b:
+                self.close_dropdown()
+            else:
+                self.open_dropdown(b)
+        self.on(element_id, "click", _on_dd_click)
+        return b
+
+    def open_dropdown(self, binding: DropdownBinding):
+        """Opens the floating overlay menu for a bound dropdown widget."""
+        if self._edit_binding:
+            self._commit_inline_edit()
+        if self._text_edit_binding:
+            self._commit_text_edit()
+        self._active_dropdown = DropdownOverlay(self, binding)
+        self.is_focused = True
+        self.add_class(binding.element_id, "is-open")
+        self.tag_update()
+
+    def close_dropdown(self):
+        """Closes any open floating dropdown menu."""
+        if self._active_dropdown is not None:
+            eid = self._active_dropdown.binding.element_id
+            self._active_dropdown = None
+            self.remove_class(eid, "is-open")
+            self.is_focused = False
+            self.tag_update()
+
     def unbind_all(self):
-        """Clears all registered numeric and reactive DOM bindings."""
+        """Clears all registered numeric, text, dropdown, and reactive DOM bindings."""
         self.bindings.clear()
         self._reactive_bindings.clear()
+        self._text_input_bindings.clear()
+        self._dropdown_bindings.clear()
+        self._active_dropdown = None
 
     def sync_bindings(self):
-        """Synchronizes all bound properties (numeric, toggle, choice, text, operator) into DOM elements."""
+        """Synchronizes all bound properties into DOM elements."""
         if self._syncing_bindings or not self._document or not self._document.is_valid():
             return
         self._syncing_bindings = True
@@ -1393,10 +1520,347 @@ class UICssDocument(UIElement):
                     if elem and elem.is_valid():
                         elem.set_inner_rml(b.format_value(cur_val))
                         self._needs_update = True
+            for tb in self._text_input_bindings.values():
+                if tb is self._text_edit_binding:
+                    continue
+                cur_txt = tb.get_value()
+                if cur_txt != tb._cached_val:
+                    tb._cached_val = cur_txt
+                    self._render_text_input_idle(tb, cur_txt)
             for rb in list(self._reactive_bindings):
                 rb.sync(self)
         finally:
             self._syncing_bindings = False
+
+    def _render_text_input_idle(self, binding: TextInputBinding, value: str):
+        elem = self.get_element_by_id(binding.element_id)
+        if not elem or not elem.is_valid():
+            return
+        if not value:
+            ph = _html_mod.escape(binding.placeholder, quote=False)
+            elem.set_inner_rml(f'<span class="bl-input-placeholder">{ph}</span>')
+        else:
+            escaped = _html_mod.escape(value, quote=False)
+            if binding.multiline:
+                escaped = escaped.replace("\n", "<br/>")
+            elem.set_inner_rml(escaped)
+        self._needs_update = True
+
+    def _start_text_edit(self, binding: TextInputBinding):
+        if self._edit_binding:
+            self._commit_inline_edit()
+        if self._active_dropdown:
+            self.close_dropdown()
+        if self._text_edit_binding and self._text_edit_binding is not binding:
+            self._commit_text_edit()
+        self._text_edit_binding = binding
+        self._text_edit_buffer = binding.get_value()
+        self._text_edit_cursor = len(self._text_edit_buffer)
+        self._text_edit_sel_anchor = None
+        self._caret_blink_last = time.monotonic()
+        self._caret_visible = True
+        self.is_focused = True
+        self.is_text_selecting = True
+        self.add_class(binding.hit_id, "is-focused")
+        self._render_text_edit_display()
+
+    def _text_edit_selection_range(self):
+        if self._text_edit_sel_anchor is None or self._text_edit_sel_anchor == self._text_edit_cursor:
+            return None
+        a, b = self._text_edit_sel_anchor, self._text_edit_cursor
+        return (min(a, b), max(a, b))
+
+    def _text_edit_delete_selection(self) -> bool:
+        rng = self._text_edit_selection_range()
+        if rng is None:
+            return False
+        lo, hi = rng
+        self._text_edit_buffer = self._text_edit_buffer[:lo] + self._text_edit_buffer[hi:]
+        self._text_edit_cursor = lo
+        self._text_edit_sel_anchor = None
+        return True
+
+    def _render_text_edit_display(self):
+        b = self._text_edit_binding
+        if not b:
+            return
+        elem = self.get_element_by_id(b.element_id)
+        if not elem or not elem.is_valid():
+            return
+        buf = self._text_edit_buffer
+        cur = max(0, min(self._text_edit_cursor, len(buf)))
+        rng = self._text_edit_selection_range()
+        caret = '<span class="bl-caret">|</span>' if self._caret_visible else '<span class="bl-caret-off">|</span>'
+
+        def _esc(s: str) -> str:
+            t = _html_mod.escape(s, quote=False)
+            return t.replace("\n", "<br/>") if b.multiline else t
+
+        if rng is not None:
+            lo, hi = rng
+            html_out = _esc(buf[:lo]) + f'<span class="bl-text-sel">{_esc(buf[lo:hi])}</span>' + _esc(buf[hi:])
+        else:
+            html_out = _esc(buf[:cur]) + caret + _esc(buf[cur:])
+
+        elem.set_inner_rml(html_out)
+        self._needs_update = True
+
+    def _commit_text_edit(self):
+        b = self._text_edit_binding
+        if not b:
+            return
+        final_val = b.set_value(self._text_edit_buffer, fire_commit=True)
+        b._cached_val = final_val
+        self.remove_class(b.hit_id, "is-focused")
+        self._text_edit_binding = None
+        self._text_edit_sel_anchor = None
+        self.is_focused = False
+        self.is_text_selecting = False
+        self._render_text_input_idle(b, final_val)
+        try:
+            bpy.ops.ed.undo_push(message=f"Edit {b.prop_name}")
+        except Exception:
+            pass
+        if self.hovered:
+            self._sync_cursor()
+        else:
+            self.restore_cursor(owner=self)
+        self.tag_update()
+
+    def _cancel_text_edit(self):
+        b = self._text_edit_binding
+        if not b:
+            return
+        orig = b.get_value()
+        self.remove_class(b.hit_id, "is-focused")
+        self._text_edit_binding = None
+        self._text_edit_sel_anchor = None
+        self.is_focused = False
+        self.is_text_selecting = False
+        self._render_text_input_idle(b, orig)
+        if self.hovered:
+            self._sync_cursor()
+        else:
+            self.restore_cursor(owner=self)
+        self.tag_update()
+
+    def _handle_text_edit_key(self, event) -> bool:
+        b = self._text_edit_binding
+        if not b:
+            return False
+        if event.value != 'PRESS':
+            return True
+
+        ctrl = bool(getattr(event, 'ctrl', False) or getattr(event, 'oskey', False))
+        shift = bool(getattr(event, 'shift', False))
+        etype = event.type
+        buf = self._text_edit_buffer
+        cur = self._text_edit_cursor
+
+        self._caret_blink_last = time.monotonic()
+        self._caret_visible = True
+
+        if etype == 'ESC':
+            self._cancel_text_edit()
+            return True
+        if etype in ('RET', 'NUMPAD_ENTER'):
+            if b.multiline and not ctrl:
+                self._text_edit_delete_selection()
+                buf = self._text_edit_buffer
+                cur = self._text_edit_cursor
+                if b.max_length is None or len(buf) < b.max_length:
+                    self._text_edit_buffer = buf[:cur] + "\n" + buf[cur:]
+                    self._text_edit_cursor = cur + 1
+                    b.set_value(self._text_edit_buffer, fire_commit=False)
+                self._render_text_edit_display()
+                self.tag_update()
+                return True
+            self._commit_text_edit()
+            return True
+
+        if ctrl and etype == 'A':
+            self._text_edit_sel_anchor = 0
+            self._text_edit_cursor = len(buf)
+            self._render_text_edit_display()
+            self.tag_update()
+            return True
+        if ctrl and etype in ('C', 'X'):
+            rng = self._text_edit_selection_range()
+            if rng is not None:
+                selected = buf[rng[0]:rng[1]]
+                try:
+                    bpy.context.window_manager.clipboard = selected
+                except Exception:
+                    pass
+                if etype == 'X':
+                    self._text_edit_delete_selection()
+                    b.set_value(self._text_edit_buffer, fire_commit=False)
+                    self._render_text_edit_display()
+                    self.tag_update()
+            return True
+        if ctrl and etype == 'V':
+            try:
+                clip = str(bpy.context.window_manager.clipboard or "")
+            except Exception:
+                clip = ""
+            if clip:
+                if not b.multiline:
+                    clip = clip.replace("\r\n", " ").replace("\n", " ").replace("\r", " ")
+                else:
+                    clip = clip.replace("\r\n", "\n").replace("\r", "\n")
+                self._text_edit_delete_selection()
+                buf = self._text_edit_buffer
+                cur = self._text_edit_cursor
+                new_buf = buf[:cur] + clip + buf[cur:]
+                if b.max_length is not None:
+                    new_buf = new_buf[: b.max_length]
+                self._text_edit_buffer = new_buf
+                self._text_edit_cursor = min(len(new_buf), cur + len(clip))
+                b.set_value(self._text_edit_buffer, fire_commit=False)
+                self._render_text_edit_display()
+                self.tag_update()
+            return True
+
+        def _move_cursor(new_pos: int):
+            new_pos = max(0, min(len(self._text_edit_buffer), new_pos))
+            if shift:
+                if self._text_edit_sel_anchor is None:
+                    self._text_edit_sel_anchor = self._text_edit_cursor
+            else:
+                self._text_edit_sel_anchor = None
+            self._text_edit_cursor = new_pos
+
+        if etype == 'LEFT_ARROW':
+            if ctrl:
+                p = cur - 1
+                while p > 0 and buf[p - 1].isspace():
+                    p -= 1
+                while p > 0 and not buf[p - 1].isspace():
+                    p -= 1
+                _move_cursor(p)
+            else:
+                rng = self._text_edit_selection_range()
+                _move_cursor(rng[0] if (rng and not shift) else cur - 1)
+            self._render_text_edit_display()
+            self.tag_update()
+            return True
+
+        if etype == 'RIGHT_ARROW':
+            if ctrl:
+                p = cur
+                n = len(buf)
+                while p < n and not buf[p].isspace():
+                    p += 1
+                while p < n and buf[p].isspace():
+                    p += 1
+                _move_cursor(p)
+            else:
+                rng = self._text_edit_selection_range()
+                _move_cursor(rng[1] if (rng and not shift) else cur + 1)
+            self._render_text_edit_display()
+            self.tag_update()
+            return True
+
+        if etype in ('UP_ARROW', 'DOWN_ARROW') and b.multiline:
+            line_start = buf.rfind("\n", 0, cur) + 1
+            col = cur - line_start
+            if etype == 'UP_ARROW':
+                if line_start > 0:
+                    prev_end = line_start - 1
+                    prev_start = buf.rfind("\n", 0, prev_end) + 1
+                    _move_cursor(min(prev_end, prev_start + col))
+                else:
+                    _move_cursor(0)
+            else:
+                next_nl = buf.find("\n", cur)
+                if next_nl != -1:
+                    next_start = next_nl + 1
+                    next_end = buf.find("\n", next_start)
+                    if next_end == -1:
+                        next_end = len(buf)
+                    _move_cursor(min(next_end, next_start + col))
+                else:
+                    _move_cursor(len(buf))
+            self._render_text_edit_display()
+            self.tag_update()
+            return True
+
+        if etype == 'HOME':
+            _move_cursor(0 if (ctrl or not b.multiline) else (buf.rfind("\n", 0, cur) + 1))
+            self._render_text_edit_display()
+            self.tag_update()
+            return True
+
+        if etype == 'END':
+            if ctrl or not b.multiline:
+                _move_cursor(len(buf))
+            else:
+                line_end = buf.find("\n", cur)
+                _move_cursor(len(buf) if line_end == -1 else line_end)
+            self._render_text_edit_display()
+            self.tag_update()
+            return True
+
+        if etype == 'BACK_SPACE':
+            if not self._text_edit_delete_selection() and cur > 0:
+                if ctrl:
+                    p = cur - 1
+                    while p > 0 and buf[p - 1].isspace():
+                        p -= 1
+                    while p > 0 and not buf[p - 1].isspace():
+                        p -= 1
+                    self._text_edit_buffer = buf[:p] + buf[cur:]
+                    self._text_edit_cursor = p
+                else:
+                    self._text_edit_buffer = buf[:cur - 1] + buf[cur:]
+                    self._text_edit_cursor = cur - 1
+            b.set_value(self._text_edit_buffer, fire_commit=False)
+            self._render_text_edit_display()
+            self.tag_update()
+            return True
+
+        if etype == 'DEL':
+            if not self._text_edit_delete_selection() and cur < len(buf):
+                if ctrl:
+                    p = cur
+                    n = len(buf)
+                    while p < n and not buf[p].isspace():
+                        p += 1
+                    while p < n and buf[p].isspace():
+                        p += 1
+                    self._text_edit_buffer = buf[:cur] + buf[p:]
+                else:
+                    self._text_edit_buffer = buf[:cur] + buf[cur + 1:]
+            b.set_value(self._text_edit_buffer, fire_commit=False)
+            self._render_text_edit_display()
+            self.tag_update()
+            return True
+
+        if etype == 'TAB' and b.multiline:
+            self._text_edit_delete_selection()
+            buf = self._text_edit_buffer
+            cur = self._text_edit_cursor
+            self._text_edit_buffer = buf[:cur] + "    " + buf[cur:]
+            self._text_edit_cursor = cur + 4
+            b.set_value(self._text_edit_buffer, fire_commit=False)
+            self._render_text_edit_display()
+            self.tag_update()
+            return True
+
+        ch = getattr(event, "unicode", "")
+        if ch and ord(ch) >= 32 and not ctrl:
+            self._text_edit_delete_selection()
+            buf = self._text_edit_buffer
+            cur = self._text_edit_cursor
+            if b.max_length is None or len(buf) < b.max_length:
+                self._text_edit_buffer = buf[:cur] + ch + buf[cur:]
+                self._text_edit_cursor = cur + len(ch)
+                b.set_value(self._text_edit_buffer, fire_commit=False)
+                self._render_text_edit_display()
+                self.tag_update()
+            return True
+
+        return True
 
     def _start_inline_edit(self, binding: PropBinding):
         self._edit_binding = binding
@@ -1556,11 +2020,24 @@ class UICssDocument(UIElement):
         """Called by GpuManager when widget loses focus."""
         if self._edit_binding:
             self._commit_inline_edit()
+        if self._text_edit_binding:
+            self._commit_text_edit()
+        if self._active_dropdown:
+            self.close_dropdown()
 
     def handle_event(self, event, mouse_x, mouse_y, origin_x, origin_y, window=None) -> bool:
-        """Routes Blender modal operator mouse events into RmlUi."""
+        """Routes Blender modal operator mouse events into overlays and RmlUi."""
         if not self.visible or not self.enabled or not self._context or not self._context.is_valid():
             return False
+
+        # Open floating dropdown overlay (can extend outside panel bounds)
+        if self._active_dropdown is not None:
+            res = self._active_dropdown.handle_mouse(event, mouse_x, mouse_y, origin_x, origin_y)
+            if res == "CLOSE":
+                self.close_dropdown()
+                return True
+            if res == "CONSUMED":
+                return True
 
         # Transform to local widget space (origin: top-left)
         panel_left = origin_x + self.x
@@ -1668,10 +2145,20 @@ class UICssDocument(UIElement):
                     # elements inside display:none containers (e.g. inactive tabs)
                     # never intercept clicks or drags with stale cached coordinates.
                     self._pending_mousedown_binding = None
+                    self._pending_text_input_binding = None
                     self._context.process_mouse_move(int(local_x), int(local_y))
                     self._context.process_mouse_down(0)
                     b = self._pending_mousedown_binding
                     self._pending_mousedown_binding = None
+                    ti = self._pending_text_input_binding
+                    self._pending_text_input_binding = None
+
+                    if ti is not None:
+                        self._start_text_edit(ti)
+                        self._set_blender_cursor('TEXT', window=window, owner=self)
+                        self._context.process_mouse_up(0)
+                        self.tag_update()
+                        return True
 
                     if b is not None:
                         # Check if click is on stepper arrow children
@@ -1703,6 +2190,8 @@ class UICssDocument(UIElement):
                     # Clicked inside document but outside bound fields (or on a stepper arrow)
                     if self._edit_binding:
                         self._commit_inline_edit()
+                    if self._text_edit_binding:
+                        self._commit_text_edit()
 
                     self.pressed = True
                     self.is_focused = True
@@ -1711,6 +2200,8 @@ class UICssDocument(UIElement):
                 else:
                     if self._edit_binding:
                         self._commit_inline_edit()
+                    if self._text_edit_binding:
+                        self._commit_text_edit()
 
             elif event.value == 'RELEASE':
                 was_pressed = self.pressed
@@ -1729,9 +2220,18 @@ class UICssDocument(UIElement):
         return False
 
     def handle_keyboard_event(self, event) -> bool:
-        """Routes keystrokes into active inline editor or RmlUi when focused."""
+        """Routes keystrokes into active dropdown, text input, inline numeric editor, or RmlUi."""
+        if self._active_dropdown is not None:
+            res = self._active_dropdown.handle_key(event)
+            if res == "CLOSE":
+                self.close_dropdown()
+            return True
+
         if not self.is_focused:
             return False
+
+        if self._text_edit_binding is not None:
+            return self._handle_text_edit_key(event)
 
         if self._edit_binding:
             if event.type in ('RET', 'NUMPAD_ENTER') and event.value == 'PRESS':
@@ -2120,3 +2620,13 @@ class UICssDocument(UIElement):
         finally:
             self._restore_viewport_scissor(prev_viewport, prev_scissor)
             gpu.state.blend_set(prev_blend)
+
+    def draw_overlay(self, origin_x=0, origin_y=0):
+        """Draws unclipped floating dropdown overlays above panel scissor regions."""
+        if not self.visible or not self._is_ready:
+            return
+        if self._active_dropdown is not None:
+            try:
+                self._active_dropdown.draw(origin_x, origin_y)
+            except Exception:
+                pass

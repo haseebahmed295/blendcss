@@ -246,7 +246,12 @@ class Panel:
         """Reconciles `draw(self, ui, context)` on Blender redraws without breaking active drags."""
         if not type(self)._has_custom_draw() or self._doc is None:
             return
-        if self._doc._scrub_binding is not None or self._doc._edit_binding is not None:
+        if (
+            self._doc._scrub_binding is not None
+            or self._doc._edit_binding is not None
+            or getattr(self._doc, "_text_edit_binding", None) is not None
+            or getattr(self._doc, "_active_dropdown", None) is not None
+        ):
             return
 
         new_builder = UIBuilder()

@@ -348,6 +348,111 @@ DEFAULT_UI_CSS = """
     opacity: 0.45;
     cursor: not-allowed;
 }
+
+.bl-input-col {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.bl-input-label {
+    font-size: 11px;
+    color: var(--bl-text);
+}
+
+.bl-input-box {
+    display: block;
+    width: 100%;
+    min-height: 24px;
+    padding: 4px 8px;
+    border-radius: var(--bl-radius);
+    background-color: var(--bl-bg-inset);
+    border: 1px var(--bl-border-subtle);
+    color: var(--bl-text-title);
+    font-size: 11px;
+    cursor: text;
+    box-sizing: border-box;
+    overflow: hidden;
+}
+
+.bl-input-box:hover {
+    background-color: var(--bl-bg-inset-focus);
+}
+
+.bl-input-box.is-focused {
+    border: 1px var(--bl-accent);
+    background-color: var(--bl-bg-inset-focus);
+}
+
+.bl-textarea-box {
+    min-height: 62px;
+    line-height: 15px;
+    padding: 6px 8px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+}
+
+.bl-input-placeholder {
+    color: var(--bl-text-muted);
+}
+
+.bl-caret {
+    color: var(--bl-accent);
+    font-weight: 700;
+}
+
+.bl-caret-off {
+    color: transparent;
+}
+
+.bl-text-sel {
+    background-color: var(--bl-accent);
+    color: var(--bl-accent-text);
+}
+
+.bl-dropdown-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.bl-dropdown-trigger {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    flex: 1;
+    min-width: 90px;
+    padding: 5px 8px;
+    border-radius: var(--bl-radius);
+    background-color: var(--bl-bg-button);
+    border: 1px var(--bl-border-subtle);
+    color: var(--bl-text-widget);
+    font-size: 11px;
+    cursor: pointer;
+    box-sizing: border-box;
+}
+
+.bl-dropdown-trigger:hover {
+    background-color: var(--bl-bg-button-hover);
+    color: var(--bl-text-title);
+}
+
+.bl-dropdown-trigger.is-open {
+    border: 1px var(--bl-accent);
+}
+
+.bl-dropdown-val {
+    font-size: 11px;
+    color: var(--bl-text-title);
+}
 """
 
 
@@ -611,6 +716,7 @@ class _ContainerMixin:
         id: str = None,
         cls: str = "",
         style=None,
+        extra_styles: dict = None,
         on_click=None,
         on: dict = None,
         visible: bool = True,
@@ -623,7 +729,7 @@ class _ContainerMixin:
         parent = self._target_parent()
         elem_id = str(id) if id else builder._next_id()
         merged_cls = _merge_classes(cls)
-        style_str = _format_style(style)
+        style_str = _format_style(style, **(extra_styles or {}))
         clean_attrs = {}
         if attrs:
             for k, v in attrs.items():
@@ -1483,6 +1589,179 @@ class _ContainerMixin:
             attrs=attrs,
         )
 
+    def text_input(
+        self,
+        label: str = None,
+        *,
+        value: str = None,
+        bind=None,
+        target=None,
+        prop: str = None,
+        placeholder: str = "",
+        multiline: bool = False,
+        rows: int = 3,
+        max_length: int = None,
+        read_only: bool = False,
+        on_change=None,
+        on_commit=None,
+        id: str = None,
+        cls: str = "",
+        style=None,
+        visible: bool = True,
+        **attrs,
+    ) -> "UINode":
+        """Editable single-line or multiline text input with cursor, selection, clipboard, and two-way binding."""
+        builder = self._get_builder()
+        b_target, b_prop, _ = _unpack_bind(bind, target, prop, None)
+        if b_target is None and b_prop is None:
+            b_target = {"_v": "" if value is None else str(value)}
+            b_prop = "_v"
+
+        cur_val = _read_prop(b_target, b_prop, default="" if value is None else str(value))
+        cur_str = "" if cur_val is None else str(cur_val)
+
+        wrapper = self._create_node(
+            "div",
+            id=id,
+            cls=_merge_classes("bl-input-col", cls),
+            style=style,
+            visible=visible,
+            attrs=attrs,
+        )
+        if label:
+            wrapper.label(label, cls="bl-input-label")
+
+        box_extra = {"min-height": f"{max(36, int(rows) * 16 + 12)}px"} if multiline else None
+        box = wrapper._create_node(
+            "div",
+            id=builder._next_id(),
+            cls=_merge_classes("bl-input-box", "bl-textarea-box" if multiline else ""),
+            extra_styles=box_extra,
+            text=cur_str if cur_str else placeholder,
+        )
+        builder._pending_bindings.append((
+            "text_input",
+            (
+                box.id,
+                b_target,
+                b_prop,
+                {
+                    "hit_id": box.id,
+                    "multiline": bool(multiline),
+                    "placeholder": str(placeholder or ""),
+                    "max_length": max_length,
+                    "read_only": bool(read_only),
+                    "on_change": on_change,
+                    "on_commit": on_commit,
+                },
+            ),
+            wrapper,
+        ))
+        return wrapper
+
+    def textarea(
+        self,
+        label: str = None,
+        *,
+        value: str = None,
+        bind=None,
+        target=None,
+        prop: str = None,
+        rows: int = 3,
+        placeholder: str = "",
+        max_length: int = None,
+        read_only: bool = False,
+        on_change=None,
+        on_commit=None,
+        id: str = None,
+        cls: str = "",
+        style=None,
+        visible: bool = True,
+        **attrs,
+    ) -> "UINode":
+        """Multiline editable textarea (`Enter` inserts newline, `Ctrl+Enter` commits, `Ctrl+C/X/V/A` supported)."""
+        return self.text_input(
+            label=label,
+            value=value,
+            bind=bind,
+            target=target,
+            prop=prop,
+            placeholder=placeholder,
+            multiline=True,
+            rows=rows,
+            max_length=max_length,
+            read_only=read_only,
+            on_change=on_change,
+            on_commit=on_commit,
+            id=id,
+            cls=cls,
+            style=style,
+            visible=visible,
+            **attrs,
+        )
+
+    def dropdown(
+        self,
+        items,
+        label: str = None,
+        *,
+        value=None,
+        bind=None,
+        target=None,
+        prop: str = None,
+        placeholder: str = "Select...",
+        searchable: bool = False,
+        max_visible: int = 8,
+        on_change=None,
+        id: str = None,
+        cls: str = "",
+        style=None,
+        visible: bool = True,
+        **attrs,
+    ) -> "UINode":
+        """Dropdown / select menu rendered as an unclipped floating overlay with keyboard & optional search."""
+        builder = self._get_builder()
+        b_target, b_prop, _ = _unpack_bind(bind, target, prop, None)
+        if b_target is None and b_prop is None:
+            b_target = {"_v": value}
+            b_prop = "_v"
+
+        row_node = self._create_node(
+            "div",
+            id=id,
+            cls=_merge_classes("bl-dropdown-row", cls),
+            style=style,
+            visible=visible,
+            attrs=attrs,
+        )
+        if label:
+            row_node.label(label, cls="bl-num-label")
+
+        trig = row_node._create_node("div", id=builder._next_id(), cls="bl-dropdown-trigger")
+        val_span = trig.span(placeholder, id=builder._next_id(), cls="bl-dropdown-val")
+        trig.icon("chevron-down", size=12)
+
+        builder._pending_bindings.append((
+            "dropdown",
+            (
+                trig.id,
+                list(items) if not isinstance(items, Mapping) else dict(items),
+                b_target,
+                b_prop,
+                {
+                    "value_el_id": val_span.id,
+                    "placeholder": placeholder,
+                    "searchable": bool(searchable),
+                    "max_visible": int(max_visible),
+                    "on_change": on_change,
+                },
+            ),
+            row_node,
+        ))
+        return row_node
+
+    select = dropdown
+
 
 class UINode(ElementHandle, _ContainerMixin):
     """HTML element node usable as a `with` context manager, chained container, and live DOM handle."""
@@ -1826,8 +2105,10 @@ class UIBuilder(_ContainerMixin):
         """Patches changed text, classes, inline styles, attrs, visibility, bindings, and events in-place."""
         bound_text_ids = set()
         for kind, args, _ in self._pending_bindings:
-            if kind in ("number", "text"):
+            if kind in ("number", "text", "text_input"):
                 bound_text_ids.add(args[0])
+            elif kind == "dropdown":
+                bound_text_ids.add(args[4].get("value_el_id", args[0]))
 
         for old_n, new_n in zip(self._all_nodes, new_builder._all_nodes):
             if isinstance(old_n, RawNode) or old_n._renderer is not None:
@@ -1929,6 +2210,23 @@ class UIBuilder(_ContainerMixin):
                 b.context_override = op_kw.get("context_override", "AUTO")
                 b.on_done = op_kw.get("on_done")
                 b.on_error = op_kw.get("on_error")
+            elif kind == "text_input":
+                _eid, target, prop_name, ti_kw = new_args
+                b.target = target
+                b.prop_name = prop_name
+                b.placeholder = ti_kw.get("placeholder", "")
+                b.read_only = bool(ti_kw.get("read_only", False))
+                b.on_change = ti_kw.get("on_change")
+                b.on_commit = ti_kw.get("on_commit")
+            elif kind == "dropdown":
+                from .widgets.binding import _normalize_dropdown_items
+                _eid, dd_items, target, prop_name, dd_kw = new_args
+                b.items = _normalize_dropdown_items(dd_items)
+                b.target = target
+                b.prop_name = prop_name
+                b.placeholder = dd_kw.get("placeholder", "Select...")
+                b.searchable = bool(dd_kw.get("searchable", False))
+                b.on_change = dd_kw.get("on_change")
 
         # Refresh event callback closures in-place without registering duplicate listeners
         for slot, (_eid, _ev_type, new_cb) in zip(self._event_slots, new_builder._pending_events):
@@ -1954,6 +2252,12 @@ class UIBuilder(_ContainerMixin):
             elif kind == "operator":
                 elem_id, op_ref, op_kw = args
                 b = doc.bind_operator(elem_id, op_ref, **op_kw)
+            elif kind == "text_input":
+                elem_id, target, prop_name, ti_kw = args
+                b = doc.bind_text_input(elem_id, target, prop_name, **ti_kw)
+            elif kind == "dropdown":
+                elem_id, dd_items, target, prop_name, dd_kw = args
+                b = doc.bind_dropdown(elem_id, dd_items, target, prop_name, **dd_kw)
             else:
                 continue
             if target_node is not None:
