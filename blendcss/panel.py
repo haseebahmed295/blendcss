@@ -374,20 +374,34 @@ class Panel:
         return entry["bpy_cls"] if entry else None
 
 
+def _resolve_panel_space_region(cls):
+    sp = str(getattr(cls, "space_type", "VIEW_3D") or "VIEW_3D").strip().upper()
+    has_explicit_region = "region_type" in cls.__dict__
+    if sp == "PROPERTIES" and not has_explicit_region:
+        rg = "WINDOW"
+    else:
+        rg = str(getattr(cls, "region_type", "UI") or "UI").strip().upper()
+    return (sp, rg)
+
+
 def _build_bpy_panel_class(cls: type, instance: Panel, canvas: GpuCanvas, bl_idname: str):
     panel_label = str(cls.label or cls.__name__)
+    sp, rg = _resolve_panel_space_region(cls)
     holder = {"cls": cls, "instance": instance, "canvas": canvas}
     attrs = {
         "bl_label": panel_label,
         "bl_idname": bl_idname,
-        "bl_space_type": str(cls.space_type or 'VIEW_3D'),
-        "bl_region_type": str(cls.region_type or 'UI'),
-        "bl_category": str(cls.category or cls.addon_id or "blendcss"),
+        "bl_space_type": sp,
+        "bl_region_type": rg,
         "_blendcss_holder": holder,
         "canvas": canvas,
     }
+    if rg != "WINDOW":
+        attrs["bl_category"] = str(cls.category or cls.addon_id or "blendcss")
     if getattr(cls, "context", ""):
         attrs["bl_context"] = str(cls.context)
+    elif sp == "PROPERTIES":
+        attrs["bl_context"] = "scene"
     if getattr(cls, "parent_id", ""):
         attrs["bl_parent_id"] = str(cls.parent_id)
     if getattr(cls, "options", None):
@@ -469,11 +483,14 @@ def register(*panel_classes):
         bpy_cls = None
 
         try:
+            sp, rg = _resolve_panel_space_region(cls)
             canvas = mgr.create_canvas(
-                category=str(cls.category or addon_key),
+                category="" if rg == "WINDOW" else str(cls.category or addon_key),
                 panel_label=panel_label,
                 panel_idname=bl_idname,
                 min_height=float(getattr(cls, "min_height", 100.0)),
+                space_type=sp,
+                region_type=rg,
             )
             instance = cls.mount_to_canvas(canvas, manager=mgr)
             bpy_cls = _build_bpy_panel_class(cls, instance, canvas, bl_idname)
