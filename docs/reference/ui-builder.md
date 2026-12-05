@@ -10,6 +10,7 @@ All container and element methods accept common keyword arguments: `id`, `cls`, 
 |---|---|---|---|
 | `ui.row` | `row(*, gap=None, align=None, justify=None, ...)` | `.bl-row` | Horizontal Flexbox container. |
 | `ui.col` | `col(*, gap=None, align=None, justify=None, ...)` | `.bl-col` | Vertical Flexbox container. |
+| `ui.grid` | `grid(columns="1fr 1fr", *, rows=None, gap=6, row_gap=None, col_gap=None, auto_rows=None, ...)` | `.bl-grid` | Responsive CSS Grid container supporting `fr`, `px`, `%`, `repeat()`, `auto-fit`/`auto-fill`, and spans. |
 | `ui.card` | `card(*, title=None, subtitle=None, ...)` | `.bl-card` | Blender-themed card with optional header title and subtitle. |
 | `ui.section` | `section(title: str, ...)` | `.bl-section` | Titled vertical group. |
 | `ui.div` | `div(text=None, ...)` | — | Generic `<div>` container. |

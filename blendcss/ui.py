@@ -611,6 +611,7 @@ class _ContainerMixin:
         id: str = None,
         cls: str = "",
         style=None,
+        extra_styles: dict = None,
         on_click=None,
         on: dict = None,
         visible: bool = True,
@@ -623,7 +624,7 @@ class _ContainerMixin:
         parent = self._target_parent()
         elem_id = str(id) if id else builder._next_id()
         merged_cls = _merge_classes(cls)
-        style_str = _format_style(style)
+        style_str = _format_style(style, **(extra_styles or {}))
         clean_attrs = {}
         if attrs:
             for k, v in attrs.items():
@@ -1479,6 +1480,47 @@ class _ContainerMixin:
             cls=cls,
             item_cls=item_cls,
             style=style,
+            visible=visible,
+            attrs=attrs,
+        )
+
+    def grid(
+        self,
+        columns: str = "1fr 1fr",
+        *,
+        rows: str = None,
+        gap=6,
+        row_gap=None,
+        col_gap=None,
+        auto_rows: str = None,
+        id: str = None,
+        cls: str = "",
+        style=None,
+        visible: bool = True,
+        **attrs,
+    ) -> "UINode":
+        """CSS Grid container (`display: grid`) supporting `fr`, `px`, `%`, `repeat()`, `auto-fit`/`auto-fill`, and spans."""
+        extra = {
+            "display": "grid",
+            "grid-template-columns": str(columns),
+            "width": "100%",
+        }
+        if rows:
+            extra["grid-template-rows"] = str(rows)
+        if auto_rows:
+            extra["grid-auto-rows"] = str(auto_rows)
+        if gap is not None:
+            extra["gap"] = f"{gap}px" if isinstance(gap, (int, float)) else str(gap)
+        if row_gap is not None:
+            extra["row-gap"] = f"{row_gap}px" if isinstance(row_gap, (int, float)) else str(row_gap)
+        if col_gap is not None:
+            extra["column-gap"] = f"{col_gap}px" if isinstance(col_gap, (int, float)) else str(col_gap)
+        return self._create_node(
+            "div",
+            id=id,
+            cls=_merge_classes("bl-grid", cls),
+            style=style,
+            extra_styles=extra,
             visible=visible,
             attrs=attrs,
         )

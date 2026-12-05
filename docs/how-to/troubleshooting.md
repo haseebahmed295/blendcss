@@ -31,7 +31,7 @@ print(sys.version, blendcss.HAS_RMLUI, blendcss.HAS_ENGINE)
 
 - **Border shorthand**: RmlUi uses `border: 1px #444;` (width + color, without `solid`). Writing `border: 1px solid #444;` may be ignored depending on the rule.
 - **Colors with alpha**: Use 8-digit hex (`#ffffff40`) or `rgba(255, 255, 255, 128)` where alpha in RmlUi is `0–255` (not `0.0–1.0`).
-- **Grid layout**: RmlUi does not implement CSS Grid (`display: grid`). Use Flexbox (`display: flex; flex-direction: row | column; flex-wrap: wrap;`) instead.
+- **Grid layout**: `display: grid` is supported via BlendCSS's responsive Grid solver (`fr`, `px`/`dp`, `%`, `repeat()`, `auto-fit`/`auto-fill`, `minmax()`, `grid-column`/`grid-row` spans). For simple 1D stacks, Flexbox (`display: flex`) remains the lightest option.
 - **SVG icon color**: Tint SVGs using `image-color: var(--bl-accent);` (not `color` or `fill` in CSS).
 
 See [CSS & GPU Rendering](/explanation/css-and-rendering) for a complete overview of supported CSS features.

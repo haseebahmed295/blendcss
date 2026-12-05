@@ -7,6 +7,11 @@ from .base import UIElement
 from .theme import BlenderTheme
 from .shapes import GpuShapes
 from .css_document import UICssDocument
+from .css_grid import (
+    preprocess_grid_css,
+    prepare_grid_html,
+    apply_grid_layouts,
+)
 from .binding import (
     PropBinding,
     ToggleBinding,
@@ -33,6 +38,9 @@ __all__ = [
     "BlenderTheme",
     "GpuShapes",
     "UICssDocument",
+    "preprocess_grid_css",
+    "prepare_grid_html",
+    "apply_grid_layouts",
     "PropBinding",
     "ToggleBinding",
     "ChoiceBinding",

@@ -18,6 +18,7 @@ from .binding import (
     _merge_operator_props,
     safe_eval_math,
 )
+from .css_grid import preprocess_grid_css, prepare_grid_html, apply_grid_layouts
 from .css_shaders import CssEffectsState
 from .theme import BlenderTheme
 from ..core.rmlui_bridge import (
@@ -230,6 +231,10 @@ class UICssDocument(UIElement):
         self._edit_binding = None
         self._edit_buffer = ""
 
+        # CSS Grid layout state
+        self._grid_plans = []
+        self._grid_last_width = -1
+
         self._last_vertex_bytes = b""
         self._last_frame_sig = None
         self._destroyed = False
@@ -254,6 +259,7 @@ class UICssDocument(UIElement):
             self.restore_cursor(owner=self)
         self.bindings.clear()
         self._reactive_bindings.clear()
+        self._grid_plans.clear()
         self._hidden_displays.clear()
 
         if self._document and self._document.is_valid():
@@ -637,13 +643,23 @@ class UICssDocument(UIElement):
         return cls._TEXT_SHADOW_DECL_RE.sub(_repl, css_text)
 
     @classmethod
-    def _preprocess_css(cls, css_text: str, convert_px: bool, declared_families: set = None) -> str:
-        """Normalizes fonts, @font-face, font stacks, text-shadow, gradients, and px->dp units."""
+    def _preprocess_css(
+        cls,
+        css_text: str,
+        convert_px: bool,
+        declared_families: set = None,
+        grid_rules_out: dict = None,
+    ) -> str:
+        """Normalizes fonts, @font-face, CSS Grid, font stacks, text-shadow, gradients, and px->dp units."""
         if not css_text:
             return css_text
         families = declared_families if declared_families is not None else set()
         out, ff_blocks = cls._extract_font_face_blocks(css_text, families)
         out = cls._ROOT_SELECTOR_RE.sub("body", out)
+        out, g_rules = preprocess_grid_css(out)
+        if grid_rules_out is not None and isinstance(g_rules, dict):
+            grid_rules_out.setdefault("containers", []).extend(g_rules.get("containers", []))
+            grid_rules_out.setdefault("items", []).extend(g_rules.get("items", []))
         out = cls._resolve_font_family_decls(out, families)
         out = cls._normalize_font_weight_decls(out)
         out = cls._normalize_text_shadow_decls(out)
@@ -660,17 +676,27 @@ class UICssDocument(UIElement):
         return cls._preprocess_rml(rml_text, convert_px=True)
 
     @classmethod
-    def _preprocess_rml(cls, rml_text: str, convert_px: bool, declared_families: set = None) -> str:
+    def _preprocess_rml(
+        cls,
+        rml_text: str,
+        convert_px: bool,
+        declared_families: set = None,
+        grid_rules_out: dict = None,
+    ) -> str:
         """Preprocesses <style> blocks and inline style attributes cleanly."""
         if not rml_text:
             return rml_text
         families = declared_families if declared_families is not None else set()
         converted = cls._STYLE_TAG_RE.sub(
-            lambda m: m.group(1) + cls._preprocess_css(m.group(2), convert_px, declared_families=families) + m.group(3),
+            lambda m: m.group(1) + cls._preprocess_css(
+                m.group(2), convert_px, declared_families=families, grid_rules_out=grid_rules_out,
+            ) + m.group(3),
             rml_text,
         )
         converted = cls._INLINE_STYLE_RE.sub(
-            lambda m: m.group(1) + m.group(2) + cls._preprocess_css(m.group(3), convert_px, declared_families=families) + m.group(2),
+            lambda m: m.group(1) + m.group(2) + cls._preprocess_css(
+                m.group(3), convert_px, declared_families=families,
+            ) + m.group(2),
             converted,
         )
         return converted
@@ -782,6 +808,11 @@ class UICssDocument(UIElement):
             self._document.show()
             if self.sync_theme_enabled:
                 self.sync_theme(force=True)
+            self._grid_last_width = -1
+            if self._grid_plans:
+                self._context.update()
+                apply_grid_layouts(self, self._grid_plans, dp_ratio=self._dp_ratio)
+                self._grid_last_width = int(self.width)
             self._is_ready = True
             self.tag_update()
 
@@ -859,8 +890,12 @@ class UICssDocument(UIElement):
 
     def _wrap_rml(self, rml_body: str, css_styles: str) -> str:
         """Wraps HTML body content into a valid RML document with Blender UI font defaults."""
+        grid_rules = {"containers": [], "items": []}
         if "<rml>" in rml_body or "<html" in rml_body:
-            return self._preprocess_rml(rml_body, convert_px=self.hi_dpi)
+            out = self._preprocess_rml(rml_body, convert_px=self.hi_dpi, grid_rules_out=grid_rules)
+            out, grid_plans = prepare_grid_html(out, grid_rules)
+            self._grid_plans = grid_plans
+            return out
 
         default_font = get_default_ui_font()
         theme_var_decls = ""
@@ -905,12 +940,15 @@ class UICssDocument(UIElement):
             default_css + "\n" + (css_styles or "") + "\n" + utility_css,
             convert_px=self.hi_dpi,
             declared_families=declared_families,
+            grid_rules_out=grid_rules,
         )
+        tagged_body, grid_plans = prepare_grid_html(rml_body, grid_rules)
         body_content = self._preprocess_rml(
-            rml_body,
+            tagged_body,
             convert_px=self.hi_dpi,
             declared_families=declared_families,
         )
+        self._grid_plans = grid_plans
         if self.auto_height and not self._EXPLICIT_ROOT_ID_RE.search(body_content):
             body_content = f'<div id="__blendcss_root__">{body_content}</div>'
 
@@ -974,6 +1012,14 @@ class UICssDocument(UIElement):
             if self._context and self._context.is_valid():
                 self._context.set_dimensions(int(self.width), max(int(self.height), int(self.parent_height)))
                 self._needs_update = True
+
+        # Solve responsive CSS Grid layouts whenever width or dp_ratio changes
+        if self._grid_plans and (needs_resize or dp_changed or self._grid_last_width != int(self.width)):
+            if self._context and self._context.is_valid():
+                self._context.update()
+            if apply_grid_layouts(self, self._grid_plans, dp_ratio=self._dp_ratio):
+                self._needs_update = True
+            self._grid_last_width = int(self.width)
 
         measured_h = int(math.ceil(self.measure_content_height()))
         target_h = max(1, measured_h)
