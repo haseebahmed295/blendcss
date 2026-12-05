@@ -18,6 +18,12 @@ from .binding import (
     _merge_operator_props,
     safe_eval_math,
 )
+from .specialty import (
+    ColorBinding,
+    CurveBinding,
+    ColorRampBinding,
+    ReorderListBinding,
+)
 from .css_shaders import CssEffectsState
 from .theme import BlenderTheme
 from ..core.rmlui_bridge import (
@@ -230,6 +236,10 @@ class UICssDocument(UIElement):
         self._edit_binding = None
         self._edit_buffer = ""
 
+        # Blender Specialty GPU Widgets (ColorPicker, CurveEditor, ColorRamp, ReorderList)
+        self._specialty_widgets = []
+        self._active_specialty_drag = None
+
         self._last_vertex_bytes = b""
         self._last_frame_sig = None
         self._destroyed = False
@@ -250,10 +260,12 @@ class UICssDocument(UIElement):
                 self._commit_inline_edit()
             except Exception:
                 pass
+        self._active_specialty_drag = None
         if UICssDocument._ACTIVE_CURSOR_OWNER is self:
             self.restore_cursor(owner=self)
         self.bindings.clear()
         self._reactive_bindings.clear()
+        self._specialty_widgets.clear()
         self._hidden_displays.clear()
 
         if self._document and self._document.is_valid():
@@ -1370,13 +1382,116 @@ class UICssDocument(UIElement):
         self._reactive_bindings.append(b)
         return b
 
+    def bind_color_picker(
+        self,
+        canvas_id: str,
+        target,
+        prop_name: str,
+        *,
+        swatch_id: str = None,
+        hex_id: str = None,
+        alpha: bool = True,
+        on_change=None,
+    ) -> ColorBinding:
+        """Binds an interactive GPU HSV color wheel + Value/Alpha bars to an RGB/RGBA property."""
+        b = ColorBinding(
+            canvas_id=canvas_id,
+            target=target,
+            prop_name=prop_name,
+            swatch_id=swatch_id,
+            hex_id=hex_id,
+            alpha=alpha,
+            on_change=on_change,
+        )
+        b.sync(self)
+        self._specialty_widgets.append(b)
+        return b
+
+    def bind_curve_editor(
+        self,
+        canvas_id: str,
+        target,
+        prop_name: str = None,
+        *,
+        curve_index: int = 0,
+        mode: str = "SMOOTH",
+        on_change=None,
+    ) -> CurveBinding:
+        """Binds an interactive GPU 2D spline curve editor to a list of `(x, y)` points or Blender `CurveMap`."""
+        b = CurveBinding(
+            canvas_id=canvas_id,
+            target=target,
+            prop_name=prop_name,
+            curve_index=curve_index,
+            mode=mode,
+            on_change=on_change,
+        )
+        self._specialty_widgets.append(b)
+        return b
+
+    def bind_color_ramp(
+        self,
+        canvas_id: str,
+        target,
+        prop_name: str = None,
+        *,
+        interpolation: str = "LINEAR",
+        swatch_id: str = None,
+        pos_id: str = None,
+        on_change=None,
+        on_select=None,
+    ) -> ColorRampBinding:
+        """Binds an interactive GPU gradient/color ramp editor to a stop list or Blender `ColorRamp`."""
+        b = ColorRampBinding(
+            canvas_id=canvas_id,
+            target=target,
+            prop_name=prop_name,
+            interpolation=interpolation,
+            swatch_id=swatch_id,
+            pos_id=pos_id,
+            on_change=on_change,
+            on_select=on_select,
+        )
+        b.sync(self)
+        self._specialty_widgets.append(b)
+        return b
+
+    def bind_reorder_list(
+        self,
+        container_id: str,
+        item_ids: list,
+        target,
+        prop_name: str,
+        *,
+        selected_target=None,
+        selected_prop: str = None,
+        on_reorder=None,
+        on_select=None,
+    ) -> ReorderListBinding:
+        """Binds vertical drag-and-drop reordering to a list container and Python list / CollectionProperty."""
+        b = ReorderListBinding(
+            container_id=container_id,
+            item_ids=item_ids,
+            target=target,
+            prop_name=prop_name,
+            selected_target=selected_target,
+            selected_prop=selected_prop,
+            on_reorder=on_reorder,
+            on_select=on_select,
+        )
+        b.sync(self)
+        self._specialty_widgets.append(b)
+        return b
+
     def unbind_all(self):
-        """Clears all registered numeric and reactive DOM bindings."""
+        """Clears all registered numeric, specialty, and reactive DOM bindings."""
         self.bindings.clear()
         self._reactive_bindings.clear()
+        self._specialty_widgets.clear()
+        self._active_specialty_drag = None
 
     def sync_bindings(self):
-        """Synchronizes all bound properties (numeric, toggle, choice, text, operator) into DOM elements."""
+        """Synchronizes all bound properties into DOM elements."""
         if self._syncing_bindings or not self._document or not self._document.is_valid():
             return
         self._syncing_bindings = True
@@ -1395,6 +1510,9 @@ class UICssDocument(UIElement):
                         self._needs_update = True
             for rb in list(self._reactive_bindings):
                 rb.sync(self)
+            for sw in list(self._specialty_widgets):
+                if hasattr(sw, "sync"):
+                    sw.sync(self)
         finally:
             self._syncing_bindings = False
 
@@ -1562,6 +1680,15 @@ class UICssDocument(UIElement):
         if not self.visible or not self.enabled or not self._context or not self._context.is_valid():
             return False
 
+        # Active Specialty Widget Drag (Color Wheel / Curve / Ramp / Reorder)
+        if self._active_specialty_drag is not None:
+            sw = self._active_specialty_drag
+            sw.handle_event(self, event, mouse_x, mouse_y, origin_x, origin_y)
+            if not sw.is_dragging:
+                self._active_specialty_drag = None
+                self.is_dragging = False
+            return True
+
         # Transform to local widget space (origin: top-left)
         panel_left = origin_x + self.x
         panel_top = origin_y + getattr(self, "parent_height", self.height) - self.y
@@ -1661,9 +1788,25 @@ class UICssDocument(UIElement):
                 return True
             return False
 
+        elif event.type == 'RIGHTMOUSE' and event.value == 'PRESS' and is_inside:
+            for sw in self._specialty_widgets:
+                if sw.handle_event(self, event, mouse_x, mouse_y, origin_x, origin_y):
+                    return True
+
         elif event.type == 'LEFTMOUSE':
             if event.value == 'PRESS':
                 if is_inside:
+                    # Check interactive GPU specialty widgets first
+                    for sw in self._specialty_widgets:
+                        if sw.handle_event(self, event, mouse_x, mouse_y, origin_x, origin_y):
+                            if self._edit_binding:
+                                self._commit_inline_edit()
+                            if sw.is_dragging:
+                                self._active_specialty_drag = sw
+                                self.is_dragging = True
+                            self.is_focused = True
+                            self.tag_update()
+                            return True
                     # Let RmlUi's native DOM hit-testing dispatch mousedown so hidden
                     # elements inside display:none containers (e.g. inactive tabs)
                     # never intercept clicks or drags with stale cached coordinates.
@@ -2030,6 +2173,7 @@ class UICssDocument(UIElement):
             blit_batch.draw(blit_shader)
 
             gpu.state.blend_set(prev_blend)
+            self._draw_specialty_inline(origin_x, origin_y)
             return
 
         # =========================================================================
@@ -2120,3 +2264,26 @@ class UICssDocument(UIElement):
         finally:
             self._restore_viewport_scissor(prev_viewport, prev_scissor)
             gpu.state.blend_set(prev_blend)
+        self._draw_specialty_inline(origin_x, origin_y)
+
+    def _draw_specialty_inline(self, origin_x=0, origin_y=0):
+        """Draws inline GPU specialty canvases (HSV Wheel, Curve Editor, Color Ramp) aligned to DOM slots."""
+        if not self._specialty_widgets:
+            return
+        for sw in self._specialty_widgets:
+            if hasattr(sw, "draw"):
+                try:
+                    sw.draw(self, origin_x, origin_y)
+                except Exception:
+                    pass
+
+    def draw_overlay(self, origin_x=0, origin_y=0):
+        """Draws unclipped floating drag-reorder overlays above panel scissor regions."""
+        if not self.visible or not self._is_ready:
+            return
+        for sw in self._specialty_widgets:
+            if hasattr(sw, "draw_overlay"):
+                try:
+                    sw.draw_overlay(self, origin_x, origin_y)
+                except Exception:
+                    pass
