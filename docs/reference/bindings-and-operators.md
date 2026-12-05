@@ -142,3 +142,22 @@ Safely evaluates arithmetic expressions using Python's `ast` module without `eva
 - Supported operators: `+`, `-`, `*`, `/`, `%`, `**`, unary `+`/`-`
 - Supported constants: `pi`, `e`, `tau`
 - Automatically strips trailing unit suffixes: `mm`, `cm`, `km`, `m`, `deg`, `rad`, `px`, `%`, `°`
+
+---
+
+## Text, Dropdown & Specialty Bindings
+
+| Class | Document Method | Description |
+|---|---|---|
+| `TextInputBinding` | `doc.bind_text_input(...)` | Two-way editable single-line or multiline text binding with clipboard, selection, and caret state. |
+| `DropdownBinding` | `doc.bind_dropdown(...)` | Two-way dropdown menu binding synced to an unclipped `DropdownOverlay`. |
+| `ColorBinding` | `doc.bind_color_picker(...)` | Two-way RGB/RGBA binding driving an interactive GPU HSV wheel + Value/Alpha bars. |
+| `CurveBinding` | `doc.bind_curve_editor(...)` | Two-way 2D spline binding supporting `[(x, y), ...]` lists or Blender `CurveMapping`/`CurveMap`. |
+| `ColorRampBinding` | `doc.bind_color_ramp(...)` | Two-way gradient ramp binding supporting `[(pos, rgba), ...]` lists or Blender `ColorRamp`. |
+| `ReorderListBinding` | `doc.bind_reorder_list(...)` | Vertical drag-and-drop list reorder binding supporting Python lists or `CollectionProperty.move()`. |
+
+### Specialty Evaluators
+
+- `blendcss.evaluate_curve(points, x, mode="SMOOTH") -> float` — Evaluates a normalized curve (`SMOOTH`, `LINEAR`, or `STEP`).
+- `blendcss.evaluate_ramp(stops, t, interpolation="LINEAR") -> tuple` — Evaluates an RGBA color ramp (`LINEAR`, `EASE`, or `CONSTANT`).
+- `blendcss.parse_hex_color(hex_str, fallback=(1, 1, 1, 1)) -> tuple` — Parses `#RGB`, `#RRGGBB`, or `#RRGGBBAA` into normalized RGBA floats.

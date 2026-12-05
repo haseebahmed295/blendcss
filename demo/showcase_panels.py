@@ -597,6 +597,121 @@ class ColorGradePanel(blendcss.Panel):
                 ui.button("Reset", icon="refresh", variant="ghost")
 
 
+# =============================================================================
+# 7. MODERN UI: CSS Grid, Animations, Inputs, Dropdowns, Specialty & Popovers
+# =============================================================================
+
+MODERN_CSS = """
+@keyframes modern-pulse {
+    0% { opacity: 0.35; }
+    50% { opacity: 1.0; }
+    100% { opacity: 0.35; }
+}
+.modern-stack { gap: 8px; }
+.modern-pulse { animation: modern-pulse 1.5s ease-in-out infinite; }
+.modern-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    width: 100%;
+}
+.modern-tile {
+    padding: 7px 6px;
+    border-radius: 6px;
+    background-color: var(--bl-bg-sub);
+    border: 1px var(--bl-border-subtle);
+    text-align: center;
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--bl-text);
+    transition: background-color 0.2s ease-out;
+}
+.modern-tile:hover {
+    background-color: var(--bl-accent);
+    color: var(--bl-accent-text);
+}
+.modern-span-2 { grid-column: span 2; }
+"""
+
+
+class ShowcaseQuickPopover(blendcss.Popover):
+    title = "BlendCSS Floating Popover"
+    width = 260
+    css = MODERN_CSS
+
+    def __init__(self):
+        super().__init__()
+        self.state = {
+            "note": "Floating popover over any editor.\nDrag header or press Esc.",
+            "preset": "Studio",
+        }
+
+    def draw(self, ui, context):
+        with ui.col(gap=8):
+            ui.dropdown(["Studio", "Outdoor", "Clay", "Wireframe"], label="Preset", bind=(self.state, "preset"))
+            ui.textarea("Notes", bind=(self.state, "note"), rows=3)
+            ui.button("Close", variant="primary", on_click=self.close)
+
+
+class ModernWidgetsPanel(blendcss.Panel):
+    addon_id = "blendcss_showcase"
+    category = "BlendCSS Showcase"
+    label = "7. Modern UI & Specialty"
+    idname = "BLENDCSS_PT_modern_widgets"
+    options = {'DEFAULT_CLOSED'}
+    order = 6
+    css = MODERN_CSS
+
+    def __init__(self):
+        super().__init__()
+        self.state = {
+            "name": "Hero_Shader",
+            "notes": "Multiline textarea\nSupports Enter & Ctrl+C/V/A",
+            "shader": "principled",
+            "color": [0.28, 0.56, 0.92, 1.0],
+            "curve": [(0.0, 0.05), (0.35, 0.25), (0.70, 0.82), (1.0, 0.96)],
+            "ramp": [
+                (0.0, (0.08, 0.12, 0.26, 1.0)),
+                (0.5, (0.28, 0.62, 0.96, 1.0)),
+                (1.0, (0.98, 0.80, 0.34, 1.0)),
+            ],
+            "layers": ["Base Coat", "Edge Wear", "Dust Pass", "Clearcoat"],
+            "sel": 0,
+        }
+
+    def draw(self, ui, context):
+        with ui.col(cls="modern-stack"):
+            with ui.card(title="Inputs, Dropdown & Popover"):
+                hdr = ui.row(justify="space-between", align="center")
+                hdr.label("60 FPS @keyframes + transitions", cls="meter-label")
+                hdr.badge("LIVE", variant="accent", cls="modern-pulse")
+                ui.text_input("Asset Name", bind=(self.state, "name"))
+                ui.textarea("Notes", bind=(self.state, "notes"), rows=2)
+                ui.dropdown(
+                    [("principled", "Principled BSDF"), ("glass", "Glass BSDF"), ("emission", "Emission"), ("toon", "Toon NPR")],
+                    label="Shader",
+                    bind=(self.state, "shader"),
+                    searchable=True,
+                )
+                ui.button("Open Floating Popover", variant="primary", on_click=lambda: ShowcaseQuickPopover.toggle())
+
+            with ui.card(title="CSS Grid (repeat + span 2)"):
+                with ui.div(cls="modern-grid"):
+                    ui.div("Span 2", cls="modern-tile modern-span-2")
+                    ui.div("1fr", cls="modern-tile")
+                    ui.div("A", cls="modern-tile")
+                    ui.div("B", cls="modern-tile")
+                    ui.div("C", cls="modern-tile")
+
+            with ui.accordion("Color Wheel, Curve & Ramp", open=True, icon="palette"):
+                ui.color_picker("Tint", bind=(self.state, "color"), height=112)
+                ui.curve_editor("Falloff", bind=(self.state, "curve"), height=112)
+                ui.color_ramp("Gradient", bind=(self.state, "ramp"), height=42)
+
+            with ui.accordion("Drag-and-Drop Layers", open=False, icon="layers"):
+                ui.reorder_list(bind=(self.state, "layers"), selected_bind=(self.state, "sel"))
+
+
 SHOWCASE_PANELS = [
     ("01_quick_object", QuickObjectPanel),
     ("02_material_studio", MaterialStudioPanel),
@@ -604,6 +719,7 @@ SHOWCASE_PANELS = [
     ("04_render_queue", RenderQueuePanel),
     ("05_asset_shelf", AssetShelfPanel),
     ("06_color_grade", ColorGradePanel),
+    ("07_modern_widgets", ModernWidgetsPanel),
 ]
 
 SHOWCASE_PANEL_CLASSES = tuple(cls for _slug, cls in SHOWCASE_PANELS)
@@ -614,6 +730,7 @@ def register():
 
 
 def unregister():
+    blendcss.close_all_popovers()
     blendcss.unregister(SHOWCASE_PANEL_CLASSES)
 
 

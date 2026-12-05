@@ -23,7 +23,9 @@
 | Method | Signature | Description |
 |---|---|---|
 | `doc.load_content` | `load_content(rml="", rml_file=None, css="", css_file=None, base_dir=None, html=None, html_file=None)` | Loads or reloads HTML/RML and CSS content. |
-| `doc.sync_bindings` | `sync_bindings()` | Synchronizes all registered numeric, toggle, choice, text, and operator bindings. |
+| `doc.sync_bindings` | `sync_bindings()` | Synchronizes all registered numeric, text input, dropdown, toggle, choice, text, specialty, and operator bindings. |
+| `doc.open_dropdown` / `doc.close_dropdown` | `open_dropdown(binding)` / `close_dropdown()` | Programmatically opens or closes an active floating dropdown overlay. |
+| `doc.has_active_animation` / `doc.tick_animation` | `has_active_animation() -> bool` / `tick_animation() -> bool` | Checks and advances active `@keyframes` animations, CSS transitions, or blinking text carets. |
 | `doc.unbind_all` | `unbind_all()` | Clears all registered bindings on the document. |
 | `doc.sync_theme` | `sync_theme(force: bool = False)` | Syncs Blender's live `--bl-*` CSS custom properties and Dark/Light rules. |
 | `doc.set_theme_override` | `set_theme_override(overrides: dict = None)` | Overrides specific `--bl-*` variables (pass `None` to clear). |
@@ -38,8 +40,14 @@
 
 ### Layout & Box Model
 - **Flexbox**: `display: flex`, `flex-direction`, `flex-wrap`, `justify-content`, `align-items`, `align-self`, `gap`, `flex`, `flex-grow`, `flex-shrink`
+- **CSS Grid**: `display: grid`, `display: inline-grid`, `grid-template-columns`, `grid-template-rows`, `grid-auto-rows`, `gap`, `row-gap`, `column-gap`, `fr`, `minmax()`, `repeat(N | auto-fit | auto-fill, ...)`, `grid-column`, `grid-row`, `grid-area` (`span N`, `start / end`, `1 / -1`)
 - **Box Model**: `width`, `height`, `min-width`, `max-width`, `min-height`, `max-height`, `margin`, `padding`, `box-sizing: border-box`, `overflow: hidden`
 - **Positioning**: `position: relative | absolute`, `top`, `right`, `bottom`, `left`, `z-index`
+
+### Animations & Transitions
+- **Keyframes & Animations**: `@keyframes`, `animation`, `animation-name`, `animation-duration`, `animation-timing-function`, `animation-delay`, `animation-iteration-count`, `animation-direction`
+- **Transitions**: `transition`, `transition-property`, `transition-duration`, `transition-timing-function`, `transition-delay`
+- **Timing Functions**: `linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier(...)`, plus all native RmlUi tweens (`quadratic-*`, `cubic-*`, `back-*`, `bounce-*`, `elastic-*`, etc.)
 
 ### Visuals & GPU Shaders
 - **Colors & Variables**: Hex (`#rgb`, `#rrggbb`, `#rrggbbaa`), `rgb()`, `rgba(r, g, b, 0..255)`, CSS custom properties (`var(--bl-*)`)
