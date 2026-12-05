@@ -7,6 +7,11 @@ from .base import UIElement
 from .theme import BlenderTheme
 from .shapes import GpuShapes
 from .css_document import UICssDocument
+from .css_anim import (
+    preprocess_animations_and_transitions,
+    normalize_animation_value,
+    normalize_transition_value,
+)
 from .binding import (
     PropBinding,
     ToggleBinding,
@@ -33,6 +38,9 @@ __all__ = [
     "BlenderTheme",
     "GpuShapes",
     "UICssDocument",
+    "preprocess_animations_and_transitions",
+    "normalize_animation_value",
+    "normalize_transition_value",
     "PropBinding",
     "ToggleBinding",
     "ChoiceBinding",

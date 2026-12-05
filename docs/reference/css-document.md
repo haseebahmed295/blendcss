@@ -30,6 +30,7 @@
 | `doc.register_image` | `register_image(name, source, width=None, height=None, flip_y=None, premultiply=True) -> str` | Registers or updates an in-memory image (`bpy.types.Image`, NumPy array, or RGBA bytes) and returns `"blendcss://..."`. |
 | `doc.unregister_image` | `unregister_image(name: str)` | Releases a registered in-memory GPU image. |
 | `doc.tag_update` | `tag_update()` | Marks the document for layout recomputation and redraw. |
+| `doc.has_active_animation` / `doc.tick_animation` | `has_active_animation() -> bool` / `tick_animation() -> bool` | Checks and advances active `@keyframes` animations and CSS transitions. |
 | `doc.destroy` | `destroy()` | Releases RmlUi context, document, and offscreen GPU buffer. |
 
 ---
@@ -42,6 +43,7 @@
 - **Positioning**: `position: relative | absolute`, `top`, `right`, `bottom`, `left`, `z-index`
 
 ### Visuals & GPU Shaders
+- **Animations & Transitions**: `@keyframes`, `animation`, `animation-*`, `transition`, `transition-*`, standard CSS timing functions (`linear`, `ease`, `ease-in`, `ease-out`, `ease-in-out`, `cubic-bezier(...)`) and RmlUi tweens
 - **Colors & Variables**: Hex (`#rgb`, `#rrggbb`, `#rrggbbaa`), `rgb()`, `rgba(r, g, b, 0..255)`, CSS custom properties (`var(--bl-*)`)
 - **Borders & Corners**: `border: 1px #color`, `border-top/right/bottom/left`, `border-radius` (with rounded `overflow: hidden` clipping)
 - **Gradients**: `linear-gradient(...)`, `radial-gradient(...)`, `conic-gradient(...)`, and `repeating-*` variants

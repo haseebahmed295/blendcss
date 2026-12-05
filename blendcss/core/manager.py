@@ -10,6 +10,7 @@ from .canvas import GpuCanvas
 from .event_handler import create_event_handler_class
 
 TIMER_INTERVAL = 0.2
+ANIM_TIMER_INTERVAL = 1.0 / 60.0
 
 
 class GpuManager:
@@ -29,6 +30,7 @@ class GpuManager:
 
         # Active interaction states
         self.active_drag_info = None  # (widget, origin_x, origin_y)
+        self._anim_timer_active = False
 
     @property
     def operator_idname(self) -> str:
@@ -67,6 +69,9 @@ class GpuManager:
         """Unregisters watchdog timer, tears down draw handler and operator."""
         if bpy.app.timers.is_registered(self.watchdog_timer_check):
             bpy.app.timers.unregister(self.watchdog_timer_check)
+        if bpy.app.timers.is_registered(self._animation_tick):
+            bpy.app.timers.unregister(self._animation_tick)
+        self._anim_timer_active = False
 
         self.teardown_draw_handler()
 
@@ -118,7 +123,47 @@ class GpuManager:
             self.teardown_draw_handler()
             GpuDrawManager.tag_redraw_all_3d_views()
 
+        if self.draw_handle is not None:
+            self._ensure_anim_timer()
+
         return TIMER_INTERVAL
+
+    def _ensure_anim_timer(self):
+        if self._anim_timer_active:
+            return
+        for canvas in self.canvases:
+            if not canvas.is_visible:
+                continue
+            for w in canvas.widgets:
+                if hasattr(w, "has_active_animation") and w.has_active_animation():
+                    self._anim_timer_active = True
+                    if not bpy.app.timers.is_registered(self._animation_tick):
+                        bpy.app.timers.register(self._animation_tick, first_interval=ANIM_TIMER_INTERVAL)
+                    return
+
+    def _animation_tick(self):
+        if self.draw_handle is None:
+            self._anim_timer_active = False
+            return None
+        still_needed = False
+        dirty = False
+        for canvas in self.canvases:
+            if not canvas.is_visible:
+                continue
+            for w in canvas.widgets:
+                if hasattr(w, "has_active_animation") and w.has_active_animation():
+                    still_needed = True
+                    try:
+                        if w.tick_animation():
+                            dirty = True
+                    except Exception:
+                        pass
+        if dirty:
+            GpuDrawManager.tag_redraw_all_3d_views()
+        if not still_needed:
+            self._anim_timer_active = False
+            return None
+        return ANIM_TIMER_INTERVAL
 
     def teardown_draw_handler(self):
         if self.draw_handle is not None:
@@ -238,6 +283,8 @@ class GpuManager:
                     if widget.visible and hasattr(widget, "draw_overlay"):
                         widget.draw_overlay(origin_x=x, origin_y=y)
 
+            self._ensure_anim_timer()
+
         except Exception as e:
             import traceback
             traceback.print_exc()
@@ -349,6 +396,7 @@ class GpuManager:
 
             if needs_redraw:
                 GpuDrawManager.tag_redraw_all_3d_views()
+                self._ensure_anim_timer()
 
             # 8. Return modal status
             if self.active_drag_info is not None:
