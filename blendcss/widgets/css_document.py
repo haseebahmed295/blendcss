@@ -1,5 +1,6 @@
 import os
 import re
+import time
 import html as _html_mod
 import inspect
 import math
@@ -18,6 +19,7 @@ from .binding import (
     _merge_operator_props,
     safe_eval_math,
 )
+from .css_anim import preprocess_animations_and_transitions
 from .css_shaders import CssEffectsState
 from .theme import BlenderTheme
 from ..core.rmlui_bridge import (
@@ -229,6 +231,12 @@ class UICssDocument(UIElement):
         self._scrub_has_dragged = False
         self._edit_binding = None
         self._edit_buffer = ""
+
+        # Animation & Transition runtime state
+        self._has_animations = False
+        self._has_transitions = False
+        self._max_transition_dur = 0.0
+        self._anim_active_until = 0.0
 
         self._last_vertex_bytes = b""
         self._last_frame_sig = None
@@ -637,13 +645,32 @@ class UICssDocument(UIElement):
         return cls._TEXT_SHADOW_DECL_RE.sub(_repl, css_text)
 
     @classmethod
-    def _preprocess_css(cls, css_text: str, convert_px: bool, declared_families: set = None) -> str:
-        """Normalizes fonts, @font-face, font stacks, text-shadow, gradients, and px->dp units."""
+    def _preprocess_css(
+        cls,
+        css_text: str,
+        convert_px: bool,
+        declared_families: set = None,
+        anim_info_out: dict = None,
+    ) -> str:
+        """Normalizes fonts, @font-face, animations/transitions, font stacks, text-shadow, gradients, and px->dp units."""
         if not css_text:
             return css_text
         families = declared_families if declared_families is not None else set()
         out, ff_blocks = cls._extract_font_face_blocks(css_text, families)
         out = cls._ROOT_SELECTOR_RE.sub("body", out)
+        out, anim_info = preprocess_animations_and_transitions(out)
+        if anim_info_out is not None:
+            anim_info_out["has_keyframes"] = anim_info_out.get("has_keyframes", False) or anim_info["has_keyframes"]
+            anim_info_out["has_animations"] = anim_info_out.get("has_animations", False) or anim_info["has_animations"]
+            anim_info_out["has_transitions"] = anim_info_out.get("has_transitions", False) or anim_info["has_transitions"]
+            anim_info_out["max_transition_duration"] = max(
+                anim_info_out.get("max_transition_duration", 0.0),
+                anim_info["max_transition_duration"],
+            )
+            anim_info_out["max_anim_duration"] = max(
+                anim_info_out.get("max_anim_duration", 0.0),
+                anim_info["max_anim_duration"],
+            )
         out = cls._resolve_font_family_decls(out, families)
         out = cls._normalize_font_weight_decls(out)
         out = cls._normalize_text_shadow_decls(out)
@@ -660,17 +687,27 @@ class UICssDocument(UIElement):
         return cls._preprocess_rml(rml_text, convert_px=True)
 
     @classmethod
-    def _preprocess_rml(cls, rml_text: str, convert_px: bool, declared_families: set = None) -> str:
+    def _preprocess_rml(
+        cls,
+        rml_text: str,
+        convert_px: bool,
+        declared_families: set = None,
+        anim_info_out: dict = None,
+    ) -> str:
         """Preprocesses <style> blocks and inline style attributes cleanly."""
         if not rml_text:
             return rml_text
         families = declared_families if declared_families is not None else set()
         converted = cls._STYLE_TAG_RE.sub(
-            lambda m: m.group(1) + cls._preprocess_css(m.group(2), convert_px, declared_families=families) + m.group(3),
+            lambda m: m.group(1) + cls._preprocess_css(
+                m.group(2), convert_px, declared_families=families, anim_info_out=anim_info_out,
+            ) + m.group(3),
             rml_text,
         )
         converted = cls._INLINE_STYLE_RE.sub(
-            lambda m: m.group(1) + m.group(2) + cls._preprocess_css(m.group(3), convert_px, declared_families=families) + m.group(2),
+            lambda m: m.group(1) + m.group(2) + cls._preprocess_css(
+                m.group(3), convert_px, declared_families=families, anim_info_out=anim_info_out,
+            ) + m.group(2),
             converted,
         )
         return converted
@@ -859,8 +896,17 @@ class UICssDocument(UIElement):
 
     def _wrap_rml(self, rml_body: str, css_styles: str) -> str:
         """Wraps HTML body content into a valid RML document with Blender UI font defaults."""
+        anim_info = {
+            "has_keyframes": False,
+            "has_animations": False,
+            "has_transitions": False,
+            "max_transition_duration": 0.0,
+            "max_anim_duration": 0.0,
+        }
         if "<rml>" in rml_body or "<html" in rml_body:
-            return self._preprocess_rml(rml_body, convert_px=self.hi_dpi)
+            out = self._preprocess_rml(rml_body, convert_px=self.hi_dpi, anim_info_out=anim_info)
+            self._apply_anim_metadata(anim_info)
+            return out
 
         default_font = get_default_ui_font()
         theme_var_decls = ""
@@ -905,12 +951,15 @@ class UICssDocument(UIElement):
             default_css + "\n" + (css_styles or "") + "\n" + utility_css,
             convert_px=self.hi_dpi,
             declared_families=declared_families,
+            anim_info_out=anim_info,
         )
         body_content = self._preprocess_rml(
             rml_body,
             convert_px=self.hi_dpi,
             declared_families=declared_families,
+            anim_info_out=anim_info,
         )
+        self._apply_anim_metadata(anim_info)
         if self.auto_height and not self._EXPLICIT_ROOT_ID_RE.search(body_content):
             body_content = f'<div id="__blendcss_root__">{body_content}</div>'
 
@@ -924,6 +973,44 @@ class UICssDocument(UIElement):
     {body_content}
 </body>
 </rml>"""
+
+    def _apply_anim_metadata(self, anim_info: dict):
+        self._has_animations = bool(anim_info.get("has_animations", False))
+        self._has_transitions = bool(anim_info.get("has_transitions", False))
+        self._max_transition_dur = float(anim_info.get("max_transition_duration", 0.0))
+        if self._has_animations:
+            dur = float(anim_info.get("max_anim_duration", 0.0))
+            if dur > 0.0:
+                self._anim_active_until = max(self._anim_active_until, time.monotonic() + min(dur, 1e9))
+
+    def notify_transition_activity(self, duration: float = None):
+        """Activates the 60fps transition frame ticker for the duration of active CSS transitions."""
+        if not self._has_transitions and duration is None:
+            return
+        dur = float(duration) if duration is not None else max(0.25, self._max_transition_dur)
+        self._anim_active_until = max(self._anim_active_until, time.monotonic() + dur + 0.15)
+
+    def has_active_animation(self) -> bool:
+        """Returns True if this document has active CSS animations or transitions."""
+        if not self.visible or not self._is_ready or not self._context or not self._context.is_valid():
+            return False
+        if self._has_animations:
+            return True
+        return time.monotonic() < self._anim_active_until
+
+    def tick_animation(self) -> bool:
+        """Advances RmlUi animations/transitions by one frame; returns True if visual output changed."""
+        if not self._context or not self._context.is_valid() or not self._is_ready:
+            return False
+        if self._has_animations or time.monotonic() < self._anim_active_until:
+            self._context.update()
+            self._context.render()
+            cur_sig = self._current_frame_signature()
+            if cur_sig != self._last_frame_sig:
+                self._last_frame_sig = cur_sig
+                self._needs_update = True
+                return True
+        return False
 
     def tag_update(self):
         """Tags document layout for re-computation and redraw."""
@@ -1082,6 +1169,7 @@ class UICssDocument(UIElement):
                 val_str = self._convert_value_px_to_dp(val_str)
             elem.set_property(prop_name, val_str)
 
+        self.notify_transition_activity()
         self.tag_update()
         return True
 
@@ -1122,6 +1210,7 @@ class UICssDocument(UIElement):
                 changed = True
         if changed:
             elem.set_attribute("class", " ".join(classes))
+            self.notify_transition_activity()
             self.tag_update()
         return True
 
@@ -1501,6 +1590,7 @@ class UICssDocument(UIElement):
 
         if self._context and self._context.is_valid() and hasattr(self._context, "process_mouse_leave"):
             self._context.process_mouse_leave()
+            self.notify_transition_activity()
             self._context.update()
             self._context.render()
             self._last_frame_sig = self._current_frame_signature()
@@ -1657,6 +1747,7 @@ class UICssDocument(UIElement):
             self._sync_cursor(window=window)
 
             if state_changed:
+                self.notify_transition_activity()
                 self.tag_update()
                 return True
             return False
@@ -1706,6 +1797,7 @@ class UICssDocument(UIElement):
 
                     self.pressed = True
                     self.is_focused = True
+                    self.notify_transition_activity()
                     self.tag_update()
                     return True
                 else:
@@ -1717,6 +1809,7 @@ class UICssDocument(UIElement):
                 self.pressed = False
                 self._context.process_mouse_up(0)
                 if was_pressed:
+                    self.notify_transition_activity()
                     self.tag_update()
                     return True
 

@@ -97,7 +97,7 @@ Enable your addon in Blender, press **`N`** in the 3D Viewport, and open **My Ta
 - **Multi-addon safe**: Setting your own `addon_id` keeps your addon completely isolated from other addons using BlendCSS.
 
 ### Styling, Themes & Assets
-- **Modern CSS layout & effects**: Flexbox, rounded corners, linear/radial/conic gradients, drop shadows, backdrop blur, rounded `overflow: hidden` clipping, and native Blender hover cursors.
+- **Modern CSS layout & effects**: Flexbox, **CSS animations & transitions** (`@keyframes`, `animation*`, smooth `transition:` timing at 60 FPS), rounded corners, linear/radial/conic gradients, drop shadows, backdrop blur, rounded `overflow: hidden` clipping, and native Blender hover cursors.
 - **Automatic Blender theme sync**: Live `--bl-*` CSS variables, `.bl-theme-dark` / `.bl-theme-light` classes, and `@media (theme: dark | light)` queries that update instantly when users switch Blender themes (Blender 4.x and 5.x).
 - **Crisp HiDPI visuals**: Automatic UI scaling, sharp text rendering with Blender's bundled **Inter** and monospace fonts, plus custom `.woff2` / `.ttf` / `.otf` font loading.
 - **Vector SVG icons & live previews**: 16 built-in icons, folder auto-loading for icon packs (Lucide, Tabler, Heroicons), and zero-disk `blendcss://` live textures from `bpy.types.Image` or NumPy arrays.
@@ -109,7 +109,6 @@ Enable your addon in Blender, press **`N`** in the 3D Viewport, and open **My Ta
 
 - **macOS support** (Apple Silicon & Intel binaries)
 - **CSS Grid** (`display: grid` — use Flexbox instead)
-- **CSS animations & transitions** (`@keyframes`, smooth `transition:` timing)
 - **Multiline text inputs & dropdown menus** (numeric inline editing is supported today)
 - **Blender-specific specialty widgets** (color wheel/picker, curve/gradient ramp editor, collapsible accordions, drag-and-drop list reordering)
 - **Editors outside the 3D Viewport N-Panel** (Node Editor, Image Editor, Properties, floating popovers)
