@@ -20,6 +20,8 @@ from .blendcss import (
     ensure_rmlui_initialised,
     shutdown_rmlui,
     Panel,
+    Popover,
+    close_all_popovers,
     on,
     register as register_panels,
     unregister as unregister_panels,

@@ -95,6 +95,7 @@ Enable your addon in Blender, press **`N`** in the 3D Viewport, and open **My Ta
 - **Blender specialty widgets**: **HSV Color Wheel / Picker (`ui.color_picker`)**, **2D Spline Curve Editor (`ui.curve_editor`)**, **Multi-stop Gradient / Color Ramp Editor (`ui.color_ramp`)**, **Collapsible Accordions (`ui.accordion`)**, and **Drag-and-Drop List Reordering (`ui.reorder_list`)**.
 - **Two-way data bindings**: Bind directly to Blender object/scene properties, Python dicts, or callables. Number fields support horizontal drag-scrubbing (`Shift` fine, `Ctrl` snap) and click-to-type math (`1.5 * 2`, `pi / 2`).
 - **Smart Blender operators**: Buttons wired with `ui.operator(...)` automatically disable when `poll()` returns `False` and run in the right viewport context.
+- **Multi-editor & Floating Popovers**: Build panels across **3D Viewport**, **Node Editor**, **Image Editor**, **Properties Editor**, **Text Editor**, **Sequencer**, and more — or open floating **`blendcss.Popover`** windows over any editor.
 - **Multi-addon safe**: Setting your own `addon_id` keeps your addon completely isolated from other addons using BlendCSS.
 
 ### Styling, Themes & Assets
@@ -112,7 +113,7 @@ Enable your addon in Blender, press **`N`** in the 3D Viewport, and open **My Ta
 - **CSS Grid** (`display: grid` — use Flexbox instead)
 - **CSS animations & transitions** (`@keyframes`, smooth `transition:` timing)
 - **Multiline text inputs & dropdown menus** (numeric inline editing is supported today)
-- **Editors outside the 3D Viewport N-Panel** (Node Editor, Image Editor, Properties, floating popovers)
+- **Blender-specific specialty widgets** (color wheel/picker, curve/gradient ramp editor, collapsible accordions, drag-and-drop list reordering)
 
 ---
 

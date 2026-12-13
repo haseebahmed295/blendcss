@@ -1,7 +1,6 @@
 import re
 import bpy
 import gpu
-import blf
 from gpu_extras.batch import batch_for_shader
 
 from .engine_bridge import HAS_ENGINE, my_engine
@@ -10,32 +9,52 @@ from .canvas import GpuCanvas
 from .event_handler import create_event_handler_class
 
 TIMER_INTERVAL = 0.2
+ANIM_TIMER_INTERVAL = 1.0 / 60.0
 
 
 class GpuManager:
     """
     Isolated GPU UI manager for an addon.
-    Dynamically binds to any number of GpuCanvas panels and provides conflict-free
-    operator registration, event handling, and drawing.
+    Dynamically binds to any number of GpuCanvas panels across any Blender editor space
+    (`VIEW_3D`, `NODE_EDITOR`, `IMAGE_EDITOR`, `PROPERTIES`, etc.) and provides conflict-free
+    operator registration, multi-editor drawing, 60fps animation ticking, and event handling.
     """
     def __init__(self, addon_id: str = "blendcss"):
         clean_id = re.sub(r'[^a-zA-Z0-9_]', '_', addon_id).lower().strip('_')
         self.addon_id = clean_id if clean_id else "blendcss"
         self.canvases = []
 
-        self.draw_handle = None
+        # (space_type, region_type) -> draw_handle
+        self.draw_handlers = {}
+        self.draw_handle = None  # Legacy compatibility alias (first active handle or None)
         self.is_modal_running = False
         self.operator_cls = create_event_handler_class(self)
 
         # Active interaction states
-        self.active_drag_info = None  # (widget, origin_x, origin_y)
+        self.active_drag_info = None  # (widget, origin_x, origin_y, region_ptr, space_type)
+        self._anim_timer_active = False
 
     @property
     def operator_idname(self) -> str:
         return self.operator_cls.bl_idname if self.operator_cls else ""
 
-    def create_canvas(self, category: str, panel_label: str, panel_idname: str = None, min_height: float = 100.0) -> GpuCanvas:
-        canvas = GpuCanvas(category=category, panel_label=panel_label, panel_idname=panel_idname, min_height=min_height)
+    def create_canvas(
+        self,
+        category: str,
+        panel_label: str,
+        panel_idname: str = None,
+        min_height: float = 100.0,
+        space_type: str = "VIEW_3D",
+        region_type: str = None,
+    ) -> GpuCanvas:
+        canvas = GpuCanvas(
+            category=category,
+            panel_label=panel_label,
+            panel_idname=panel_idname,
+            min_height=min_height,
+            space_type=space_type,
+            region_type=region_type,
+        )
         self.canvases.append(canvas)
         return canvas
 
@@ -64,9 +83,12 @@ class GpuManager:
             bpy.app.timers.register(self.watchdog_timer_check)
 
     def unregister(self):
-        """Unregisters watchdog timer, tears down draw handler and operator."""
+        """Unregisters timers, tears down draw handlers and operator."""
         if bpy.app.timers.is_registered(self.watchdog_timer_check):
             bpy.app.timers.unregister(self.watchdog_timer_check)
+        if bpy.app.timers.is_registered(self._animation_tick):
+            bpy.app.timers.unregister(self._animation_tick)
+        self._anim_timer_active = False
 
         self.teardown_draw_handler()
 
@@ -76,32 +98,145 @@ class GpuManager:
             except Exception:
                 pass
 
+    def _find_matching_panel_in_region(self, canvas: GpuCanvas, open_by_id: dict, open_by_label: dict):
+        if canvas.panel_idname and canvas.panel_idname in open_by_id:
+            return open_by_id[canvas.panel_idname]
+        p = open_by_label.get(canvas.panel_label)
+        if p:
+            return p
+        c_lbl = canvas.panel_label.lower().strip()
+        if c_lbl:
+            for lbl, panel_info in open_by_label.items():
+                p_lbl = lbl.lower().strip()
+                if p_lbl and (c_lbl in p_lbl or p_lbl in c_lbl):
+                    return panel_info
+        return None
+
+    def _active_space_region_keys(self) -> set:
+        """Returns set of `(space_type, region_type)` pairs that currently have an active visible canvas."""
+        if not HAS_ENGINE or not my_engine or not self.canvases:
+            return set()
+
+        needed_keys = {(c.space_type, c.region_type) for c in self.canvases}
+        active_keys = set()
+
+        for sp, rg in needed_keys:
+            canvases_for_key = [c for c in self.canvases if c.space_type == sp and c.region_type == rg]
+            for _win, _area, region in GpuDrawManager.iter_regions(sp, rg):
+                if region.width <= 1 or region.height <= 1:
+                    continue
+                ptr = region.as_pointer()
+                active_cat = my_engine.get_active_category(ptr) or ""
+
+                # Regions with category tabs (N-Panel 'UI' in View3D, Node Editor, Image Editor, etc.)
+                if active_cat:
+                    if any(c.category == active_cat for c in canvases_for_key):
+                        active_keys.add((sp, rg))
+                        break
+                else:
+                    # Regions without category tabs (e.g. Properties 'WINDOW', Tools, etc.)
+                    panels = my_engine.get_region_panels(ptr)
+                    if not panels:
+                        continue
+                    open_by_id = {p.get("idname", ""): p for p in panels if p.get("is_open", False)}
+                    open_by_label = {p.get("label", ""): p for p in panels if p.get("is_open", False)}
+                    if any(
+                        self._find_matching_panel_in_region(c, open_by_id, open_by_label) is not None
+                        for c in canvases_for_key
+                    ):
+                        active_keys.add((sp, rg))
+                        break
+
+        return active_keys
+
     def _is_any_canvas_active(self) -> bool:
-        if not HAS_ENGINE or not my_engine:
-            return False
-        ui_region = GpuDrawManager.get_3d_view_ui_region()
-        if not ui_region or ui_region.width <= 1:
-            return False
+        return bool(self._active_space_region_keys())
 
-        active_cat = my_engine.get_active_category(ui_region.as_pointer())
-        if not active_cat:
-            return False
+    def _ensure_anim_timer(self):
+        if self._anim_timer_active:
+            return
+        has_anim = False
+        for canvas in self.canvases:
+            if not canvas.is_visible:
+                continue
+            for w in canvas.widgets:
+                if hasattr(w, "has_active_animation") and w.has_active_animation():
+                    has_anim = True
+                    break
+            if has_anim:
+                break
+        if has_anim:
+            self._anim_timer_active = True
+            if not bpy.app.timers.is_registered(self._animation_tick):
+                bpy.app.timers.register(self._animation_tick, first_interval=ANIM_TIMER_INTERVAL)
 
-        for c in self.canvases:
-            if c.category == active_cat:
-                return True
-        return False
+    def _animation_tick(self):
+        if not self.draw_handlers:
+            self._anim_timer_active = False
+            return None
+
+        still_needed = False
+        dirty_spaces = set()
+        for canvas in self.canvases:
+            if not canvas.is_visible:
+                continue
+            for w in canvas.widgets:
+                if hasattr(w, "has_active_animation") and w.has_active_animation():
+                    still_needed = True
+                    try:
+                        if w.tick_animation():
+                            dirty_spaces.add(canvas.space_type)
+                    except Exception:
+                        pass
+
+        for sp in dirty_spaces:
+            GpuDrawManager.tag_redraw_space(sp)
+
+        if not still_needed:
+            self._anim_timer_active = False
+            return None
+        return ANIM_TIMER_INTERVAL
 
     def watchdog_timer_check(self):
-        """Runs continuously to mount/unmount the GPU draw handler and modal operator."""
-        active = self._is_any_canvas_active()
+        """Runs continuously to mount/unmount per-editor GPU draw handlers and modal operator."""
+        active_keys = self._active_space_region_keys()
+        changed_spaces = set()
 
-        # STATE 1: At least one canvas active -> start up draw handler & modal
-        if active and self.draw_handle is None:
-            self.draw_handle = bpy.types.SpaceView3D.draw_handler_add(
-                self.draw_panel_boxes, (), 'UI', 'POST_PIXEL'
-            )
+        # Mount newly active (space_type, region_type) handlers
+        for key in active_keys:
+            if key not in self.draw_handlers:
+                sp, rg = key
+                space_cls = GpuDrawManager.get_space_class(sp)
+                if space_cls is not None and hasattr(space_cls, "draw_handler_add"):
+                    handle = space_cls.draw_handler_add(
+                        self.draw_panel_boxes, (sp, rg), rg, 'POST_PIXEL'
+                    )
+                    self.draw_handlers[key] = handle
+                    changed_spaces.add(sp)
 
+        # Unmount inactive handlers
+        for key in list(self.draw_handlers.keys()):
+            if key not in active_keys:
+                sp, rg = key
+                handle = self.draw_handlers.pop(key)
+                space_cls = GpuDrawManager.get_space_class(sp)
+                if space_cls is not None and hasattr(space_cls, "draw_handler_remove"):
+                    try:
+                        space_cls.draw_handler_remove(handle, rg)
+                    except Exception:
+                        pass
+                for c in self.canvases:
+                    if c.space_type == sp and c.region_type == rg:
+                        c.is_visible = False
+                        c.current_rect = None
+                        c.region_rects.clear()
+                        for w in c.widgets:
+                            self._clear_hover(w)
+                changed_spaces.add(sp)
+
+        self.draw_handle = next(iter(self.draw_handlers.values()), None)
+
+        if self.draw_handlers:
             if not self.is_modal_running:
                 self.is_modal_running = True
                 op_idname = self.operator_cls.bl_idname
@@ -110,31 +245,38 @@ class GpuManager:
                     getattr(getattr(bpy.ops, mod_name), sub_name)('INVOKE_DEFAULT')
                 except Exception as e:
                     print(f"[{self.addon_id}] Failed to invoke modal operator {op_idname}: {e}")
+            self._ensure_anim_timer()
+        else:
+            if self.is_modal_running:
+                self.is_modal_running = False
+                self.active_drag_info = None
+                self.restore_cursor()
 
-            GpuDrawManager.tag_redraw_all_3d_views()
-
-        # STATE 2: Inactive -> tear down draw handler & signal modal to exit
-        elif not active and self.draw_handle is not None:
-            self.teardown_draw_handler()
-            GpuDrawManager.tag_redraw_all_3d_views()
+        for sp in changed_spaces:
+            GpuDrawManager.tag_redraw_space(sp)
 
         return TIMER_INTERVAL
 
     def teardown_draw_handler(self):
-        if self.draw_handle is not None:
-            self.is_modal_running = False
-            self.active_drag_info = None
-            for canvas in self.canvases:
-                for w in canvas.widgets:
-                    self._clear_hover(w)
-            self.restore_cursor()
-            try:
-                bpy.types.SpaceView3D.draw_handler_remove(self.draw_handle, 'UI')
-            except Exception:
-                pass
-            self.draw_handle = None
-        else:
-            self.restore_cursor()
+        self.is_modal_running = False
+        self.active_drag_info = None
+        for canvas in self.canvases:
+            canvas.is_visible = False
+            canvas.current_rect = None
+            canvas.region_rects.clear()
+            for w in canvas.widgets:
+                self._clear_hover(w)
+        self.restore_cursor()
+
+        for (sp, rg), handle in list(self.draw_handlers.items()):
+            space_cls = GpuDrawManager.get_space_class(sp)
+            if space_cls is not None and hasattr(space_cls, "draw_handler_remove"):
+                try:
+                    space_cls.draw_handler_remove(handle, rg)
+                except Exception:
+                    pass
+        self.draw_handlers.clear()
+        self.draw_handle = None
 
     def restore_cursor(self):
         """Restores any active Blender modal cursor owned by panel widgets."""
@@ -144,59 +286,79 @@ class GpuManager:
         except Exception:
             pass
 
-    def draw_panel_boxes(self):
+    def draw_panel_boxes(self, space_type: str = "VIEW_3D", region_type: str = "UI"):
         if not HAS_ENGINE or not my_engine:
             return
 
-        ui_region = GpuDrawManager.get_3d_view_ui_region()
-        if not ui_region or ui_region.width <= 1:
+        sp = str(space_type or "VIEW_3D").strip().upper()
+        rg = str(region_type or "UI").strip().upper()
+
+        # Prefer the exact region Blender is currently drawing (supports multiple open editors!)
+        ui_region = getattr(bpy.context, "region", None)
+        cur_area = getattr(bpy.context, "area", None)
+        if (
+            ui_region is None
+            or cur_area is None
+            or cur_area.type != sp
+            or ui_region.type != rg
+        ):
+            ui_region = GpuDrawManager.get_region(sp, rg)
+
+        if not ui_region or ui_region.width <= 1 or ui_region.height <= 1:
             return
 
+        region_ptr = ui_region.as_pointer()
+
         try:
-            active_category = my_engine.get_active_category(ui_region.as_pointer())
-            panels = my_engine.get_region_panels(ui_region.as_pointer())
-            scroll = my_engine.get_region_scroll(ui_region.as_pointer())
+            active_category = my_engine.get_active_category(region_ptr) or ""
+            panels = my_engine.get_region_panels(region_ptr)
+            scroll = my_engine.get_region_scroll(region_ptr)
             scroll_ymax = scroll.get('cur_ymax', 0) if scroll else 0
 
-            # Build lookup of open panels
-            open_panels_by_label = {}
+            open_by_id = {}
+            open_by_label = {}
             for p in panels:
                 if p.get('is_open', False):
-                    open_panels_by_label[p['label']] = p
+                    if p.get('idname'):
+                        open_by_id[p['idname']] = p
+                    if p.get('label'):
+                        open_by_label[p['label']] = p
 
             gpu.state.blend_set('ALPHA')
             region_w = ui_region.width
             region_h = ui_region.height
 
             for canvas in self.canvases:
-                # 1. Check if canvas category matches active tab
-                if canvas.category != active_category:
-                    canvas.is_visible = False
-                    canvas.current_rect = None
+                if canvas.space_type != sp or canvas.region_type != rg:
                     continue
 
-                # 2. Check if panel is present and open
-                p = open_panels_by_label.get(canvas.panel_label)
-                if not p:
-                    # Fallback: case-insensitive or partial label matching
-                    c_lbl = canvas.panel_label.lower().strip()
-                    for lbl, panel_info in open_panels_by_label.items():
-                        p_lbl = lbl.lower().strip()
-                        if c_lbl in p_lbl or p_lbl in c_lbl:
-                            p = panel_info
-                            break
-                if not p:
-                    canvas.is_visible = False
-                    canvas.current_rect = None
+                # 1. For tabbed sidebar regions, check active category tab
+                if active_category and canvas.category and canvas.category != active_category:
+                    canvas.region_rects.pop(region_ptr, None)
+                    if not canvas.region_rects:
+                        canvas.is_visible = False
+                        canvas.current_rect = None
                     continue
 
-                # 3. Calculate panel screen coordinates clamped strictly to visible UI region
+                # 2. Check if panel is present and open in this region
+                p = self._find_matching_panel_in_region(canvas, open_by_id, open_by_label)
+                if not p:
+                    canvas.region_rects.pop(region_ptr, None)
+                    if not canvas.region_rects:
+                        canvas.is_visible = False
+                        canvas.current_rect = None
+                    continue
+
+                # 3. Calculate panel screen coordinates clamped strictly to visible region
                 x = max(0, int(p['offset_x']))
                 y = int(region_h + p['offset_y'] - scroll_ymax)
                 w = max(0, min(int(p['size_x']), int(region_w - x)))
                 h = int(p['size_y'])
 
-                canvas.current_rect = (x, y, w, h)
+                rect = (x, y, w, h)
+                canvas.current_rect = rect
+                canvas.current_region_ptr = region_ptr
+                canvas.region_rects[region_ptr] = rect
                 canvas.is_visible = True
 
                 scissor_x = x
@@ -210,7 +372,7 @@ class GpuManager:
                 gpu.state.scissor_test_set(True)
                 gpu.state.scissor_set(scissor_x, scissor_y, scissor_w, scissor_h)
 
-                # Solid background to prevent 3D viewport bleed
+                # Solid background to prevent editor content bleed
                 from ..widgets.theme import BlenderTheme
 
                 bg_verts = ((x, y), (x + w, y), (x + w, y + h), (x, y + h))
@@ -231,14 +393,15 @@ class GpuManager:
                     if widget.visible:
                         widget.draw(origin_x=x, origin_y=y)
 
-                # Reset scissor for floating popups/overlays
+                # Reset scissor for floating popups/overlays (dropdowns, drag ghosts)
                 gpu.state.scissor_test_set(False)
 
                 for widget in canvas.widgets:
                     if widget.visible and hasattr(widget, "draw_overlay"):
                         widget.draw_overlay(origin_x=x, origin_y=y)
 
-        except Exception as e:
+            self._ensure_anim_timer()
+        except Exception:
             import traceback
             traceback.print_exc()
         finally:
@@ -248,23 +411,38 @@ class GpuManager:
             except Exception:
                 pass
 
+    def _find_region_by_ptr(self, region_ptr: int):
+        wm = getattr(bpy.context, "window_manager", None)
+        if not wm or not region_ptr:
+            return (None, None)
+        for win in wm.windows:
+            scr = getattr(win, "screen", None)
+            if not scr:
+                continue
+            for area in scr.areas:
+                for reg in area.regions:
+                    if reg.as_pointer() == region_ptr:
+                        return (area, reg)
+        return (None, None)
+
     def handle_event(self, context, event) -> str:
-        ui_region = GpuDrawManager.get_3d_view_ui_region()
-        if not ui_region:
+        if not self.draw_handlers:
             return "PASS_THROUGH"
 
         try:
-            rx = event.mouse_x - ui_region.x
-            ry = event.mouse_y - ui_region.y
-
-            # 1. DIRECT ACTIVE DRAG CAPTURE:
-            # If any widget has active drag or text-selection capture, it receives exclusive mouse routing
+            # 1. DIRECT ACTIVE DRAG CAPTURE
             if self.active_drag_info is not None:
-                drag_widget, drag_ox, drag_oy = self.active_drag_info
+                drag_widget, drag_ox, drag_oy, drag_reg_ptr, drag_sp = self.active_drag_info
                 is_active = getattr(drag_widget, 'is_dragging', False) or getattr(drag_widget, 'is_text_selecting', False)
                 if is_active:
-                    drag_widget.handle_event(event, rx, ry, drag_ox, drag_oy)
-                    GpuDrawManager.tag_redraw_all_3d_views()
+                    _area, reg = self._find_region_by_ptr(drag_reg_ptr)
+                    if reg is None:
+                        reg = GpuDrawManager.get_region(drag_sp, "UI")
+                    if reg is not None:
+                        rx = event.mouse_x - reg.x
+                        ry = event.mouse_y - reg.y
+                        drag_widget.handle_event(event, rx, ry, drag_ox, drag_oy)
+                        GpuDrawManager.tag_redraw_space(drag_sp)
                     is_still_active = getattr(drag_widget, 'is_dragging', False) or getattr(drag_widget, 'is_text_selecting', False)
                     if not is_still_active:
                         self.active_drag_info = None
@@ -272,48 +450,99 @@ class GpuManager:
                 else:
                     self.active_drag_info = None
 
-            # 2. Check for focused widget
-            focused_widget = self._find_focused_widget()
+            # 2. Check for open dropdown overlay or focused widget
+            focused_widget, focused_canvas = self._find_focused_widget_and_canvas()
+
+            # Route mouse events directly to any widget that currently has an open floating dropdown
+            # (dropdown popups can extend outside the panel rect or region clip!)
+            if focused_widget is not None and getattr(focused_widget, "_active_dropdown", None) is not None:
+                is_mouse_ev = event.type in {
+                    'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE', 'LEFTMOUSE', 'RIGHTMOUSE',
+                    'WHEELUPMOUSE', 'WHEELDOWNMOUSE',
+                }
+                if is_mouse_ev and focused_canvas is not None and focused_canvas.current_rect:
+                    _area, reg = self._find_region_by_ptr(focused_canvas.current_region_ptr)
+                    if reg is not None:
+                        rx = event.mouse_x - reg.x
+                        ry = event.mouse_y - reg.y
+                        cx, cy, _, _ = focused_canvas.current_rect
+                        consumed = focused_widget.handle_event(event, rx, ry, cx, cy)
+                        if consumed:
+                            GpuDrawManager.tag_redraw_space(focused_canvas.space_type)
+                            return "RUNNING_MODAL"
 
             # 3. Keyboard routing for focused widget
             is_mouse_or_timer = event.type in {
-                'TIMER', 'MOUSEMOVE', 'LEFTMOUSE', 'RIGHTMOUSE', 'MIDDLEMOUSE', 'WHEELUPMOUSE', 'WHEELDOWNMOUSE'
+                'TIMER', 'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE', 'LEFTMOUSE', 'RIGHTMOUSE',
+                'MIDDLEMOUSE', 'WHEELUPMOUSE', 'WHEELDOWNMOUSE',
             }
             if focused_widget and not is_mouse_or_timer:
-                focused_widget.handle_keyboard_event(event)
-                GpuDrawManager.tag_redraw_all_3d_views()
-                return "RUNNING_MODAL"
+                if focused_widget.handle_keyboard_event(event):
+                    if focused_canvas:
+                        GpuDrawManager.tag_redraw_space(focused_canvas.space_type)
+                    self._ensure_anim_timer()
+                    return "RUNNING_MODAL"
 
-            # 4. Defocus on click outside focused widget
-            if event.type == 'LEFTMOUSE' and event.value == 'PRESS':
-                if focused_widget:
-                    clicked_inside = self._is_click_inside_widget(focused_widget, rx, ry)
-                    if not clicked_inside:
-                        self._clear_all_focus()
-                        focused_widget = None
-                        GpuDrawManager.tag_redraw_all_3d_views()
+            # 4. Find which active (space_type, region_type) region contains the mouse
+            targets = set(self.draw_handlers.keys())
+            win, area, ui_region = GpuDrawManager.find_region_at_point(
+                event.mouse_x, event.mouse_y, targets=targets, window=getattr(context, "window", None)
+            )
 
-            # 5. Check if mouse is outside UI region bounds
-            if not (0 <= rx <= ui_region.width and 0 <= ry <= ui_region.height):
-                cleared = False
+            # Defocus on click outside focused widget
+            if event.type == 'LEFTMOUSE' and event.value == 'PRESS' and focused_widget is not None:
+                clicked_inside = False
+                if ui_region is not None and focused_canvas is not None:
+                    rptr = ui_region.as_pointer()
+                    rect = focused_canvas.region_rects.get(rptr)
+                    if rect is not None:
+                        rx_t = event.mouse_x - ui_region.x
+                        ry_t = event.mouse_y - ui_region.y
+                        clicked_inside = self._check_inside_tree(
+                            focused_canvas.widgets, focused_widget, rx_t, ry_t, rect[0], rect[1]
+                        )
+                if not clicked_inside:
+                    self._clear_all_focus()
+                    focused_widget = None
+                    if focused_canvas:
+                        GpuDrawManager.tag_redraw_space(focused_canvas.space_type)
+
+            # 5. Mouse outside all active regions -> clear hover
+            if ui_region is None or area is None:
+                cleared_spaces = set()
                 for canvas in self.canvases:
                     for w in canvas.widgets:
                         if self._clear_hover(w):
-                            cleared = True
-                if cleared:
-                    GpuDrawManager.tag_redraw_all_3d_views()
+                            cleared_spaces.add(canvas.space_type)
+                for sp in cleared_spaces:
+                    GpuDrawManager.tag_redraw_space(sp)
+                if cleared_spaces:
+                    self._ensure_anim_timer()
                 return "PASS_THROUGH"
 
-            # 6. Canvas & widget dispatch loop
+            rx = event.mouse_x - ui_region.x
+            ry = event.mouse_y - ui_region.y
+            rptr = ui_region.as_pointer()
+            cur_sp = area.type
+            cur_rg = ui_region.type
+
+            # 6. Canvas & widget dispatch loop for this region
             needs_redraw = False
             event_consumed = False
             inside_any_canvas = False
 
             for canvas in self.canvases:
-                if not canvas.is_visible or not canvas.current_rect:
+                if canvas.space_type != cur_sp or canvas.region_type != cur_rg:
+                    for w in canvas.widgets:
+                        if self._clear_hover(w):
+                            needs_redraw = True
                     continue
 
-                cx, cy, cw, ch = canvas.current_rect
+                rect = canvas.region_rects.get(rptr)
+                if not canvas.is_visible or rect is None:
+                    continue
+
+                cx, cy, cw, ch = rect
                 inside_canvas = (cx <= rx <= cx + cw and cy <= ry <= cy + ch)
 
                 if not inside_canvas:
@@ -330,7 +559,8 @@ class GpuManager:
                         mouse_x=rx,
                         mouse_y=ry,
                         origin_x=cx,
-                        origin_y=cy
+                        origin_y=cy,
+                        window=win,
                     )
                     if consumed:
                         needs_redraw = True
@@ -339,16 +569,17 @@ class GpuManager:
                     # Check if this widget or a child initiated drag
                     drag_w, drag_ox, drag_oy = self._find_active_dragging(widget, cx, cy)
                     if drag_w:
-                        self.active_drag_info = (drag_w, drag_ox, drag_oy)
+                        self.active_drag_info = (drag_w, drag_ox, drag_oy, rptr, cur_sp)
 
-            # 7. Check if a new widget gained focus on this click (enforce single active focus)
-            new_focused = self._find_focused_widget()
+            # 7. Enforce single active focus
+            new_focused, _ = self._find_focused_widget_and_canvas()
             if new_focused and new_focused is not focused_widget:
                 self._clear_all_focus(except_widget=new_focused)
                 needs_redraw = True
 
             if needs_redraw:
-                GpuDrawManager.tag_redraw_all_3d_views()
+                GpuDrawManager.tag_redraw_space(cur_sp)
+                self._ensure_anim_timer()
 
             # 8. Return modal status
             if self.active_drag_info is not None:
@@ -360,28 +591,30 @@ class GpuManager:
                 if event.type == 'MOUSEMOVE' and event.value == 'PRESS':
                     return "RUNNING_MODAL"
 
-            # Prevent Blender's UI region from resetting the OS cursor on mouse movement
-            # while a BlendCSS widget inside this canvas owns an active custom cursor.
             if event.type in {'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'} and inside_any_canvas:
                 from ..widgets.css_document import UICssDocument
                 if UICssDocument._ACTIVE_BLENDER_CURSOR is not None:
                     return "RUNNING_MODAL"
 
             return "PASS_THROUGH"
-        except Exception as e:
+        except Exception:
             import traceback
             traceback.print_exc()
             return "PASS_THROUGH"
 
-    def _find_focused_widget(self):
+    def _find_focused_widget_and_canvas(self):
         for canvas in self.canvases:
             if not canvas.is_visible:
                 continue
             for w in canvas.widgets:
                 f = self._find_focused(w)
                 if f:
-                    return f
-        return None
+                    return (f, canvas)
+        return (None, None)
+
+    def _find_focused_widget(self):
+        w, _ = self._find_focused_widget_and_canvas()
+        return w
 
     def _find_focused(self, widget):
         if getattr(widget, 'is_focused', False) and hasattr(widget, 'handle_keyboard_event'):
@@ -412,15 +645,6 @@ class GpuManager:
             for c in widget.children:
                 self._clear_widget_focus(c, except_widget)
 
-    def _is_click_inside_widget(self, target_widget, rx, ry) -> bool:
-        for canvas in self.canvases:
-            if not canvas.is_visible or not canvas.current_rect:
-                continue
-            cx, cy, _, _ = canvas.current_rect
-            if self._check_inside_tree(canvas.widgets, target_widget, rx, ry, cx, cy):
-                return True
-        return False
-
     def _check_inside_tree(self, widgets, target_widget, rx, ry, origin_x, origin_y) -> bool:
         for w in widgets:
             if w is target_widget:
@@ -443,15 +667,6 @@ class GpuManager:
                 if res_w is not None:
                     return res_w, res_ox, res_oy
         return None, 0, 0
-
-    def _check_dragging(self, widget) -> bool:
-        if getattr(widget, 'is_dragging', False) or getattr(widget, 'is_text_selecting', False):
-            return True
-        if hasattr(widget, 'children'):
-            for c in widget.children:
-                if self._check_dragging(c):
-                    return True
-        return False
 
     def _clear_hover(self, widget) -> bool:
         cleared = False
