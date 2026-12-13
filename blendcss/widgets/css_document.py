@@ -928,7 +928,10 @@ class UICssDocument(UIElement):
     def tag_update(self):
         """Tags document layout for re-computation and redraw."""
         self._needs_update = True
-        GpuDrawManager.tag_redraw_all_3d_views()
+        if hasattr(GpuDrawManager, "tag_redraw_space"):
+            GpuDrawManager.tag_redraw_space(self._space_type)
+        else:
+            GpuDrawManager.tag_redraw_all_3d_views()
 
     def measure_content_height(self) -> float:
         """Measures the actual document content height from RmlUi DOM tree."""

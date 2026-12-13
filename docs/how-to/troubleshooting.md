@@ -23,7 +23,7 @@ print(sys.version, blendcss.HAS_RMLUI, blendcss.HAS_ENGINE)
 
 **Fix:**
 1. Confirm `my_engine.cp313-win_amd64.pyd` (or the matching `.pyd` for your Python version) is present in `blendcss/binaries/`.
-2. Check that your panel uses `space_type = 'VIEW_3D'` and `region_type = 'UI'`.
+2. Check that your panel uses a supported `space_type` (`'VIEW_3D'`, `'NODE_EDITOR'`, `'IMAGE_EDITOR'`, `'PROPERTIES'`, `'TEXT_EDITOR'`, `'SEQUENCE_EDITOR'`, etc.) and matching `region_type` (`'UI'` for N-Panels, `'WINDOW'` for Properties).
 
 ## CSS property has no effect
 
