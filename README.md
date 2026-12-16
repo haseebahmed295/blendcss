@@ -92,12 +92,14 @@ Enable your addon in Blender, press **`N`** in the 3D Viewport, and open **My Ta
 ### Authoring & Controls
 - **Three ways to build UI**: Immediate-mode `draw(self, ui, context)` (closest to Blender's `Panel.draw`), retained-mode `build(self, ui)` + `on_sync()`, or external `.html` and `.css` files with one-click `self.reload()`.
 - **Ready-to-use widgets**: Cards, sections, rows, columns, dividers, headings, labels, badges, progress bars, buttons, operator buttons, scrubbable number fields, toggle switches, segmented tabs, choice chips, vector icons, and live images.
+- **Blender specialty widgets**: **HSV Color Wheel / Picker (`ui.color_picker`)**, **2D Spline Curve Editor (`ui.curve_editor`)**, **Multi-stop Gradient / Color Ramp Editor (`ui.color_ramp`)**, **Collapsible Accordions (`ui.accordion`)**, and **Drag-and-Drop List Reordering (`ui.reorder_list`)**.
 - **Two-way data bindings**: Bind directly to Blender object/scene properties, Python dicts, or callables. Number fields support horizontal drag-scrubbing (`Shift` fine, `Ctrl` snap) and click-to-type math (`1.5 * 2`, `pi / 2`).
 - **Smart Blender operators**: Buttons wired with `ui.operator(...)` automatically disable when `poll()` returns `False` and run in the right viewport context.
+- **Multi-editor & Floating Popovers**: Build panels across **3D Viewport**, **Node Editor**, **Image Editor**, **Properties Editor**, **Text Editor**, **Sequencer**, and more — or open floating **`blendcss.Popover`** windows over any editor.
 - **Multi-addon safe**: Setting your own `addon_id` keeps your addon completely isolated from other addons using BlendCSS.
 
 ### Styling, Themes & Assets
-- **Modern CSS layout & effects**: Flexbox, **CSS animations & transitions** (`@keyframes`, `animation*`, smooth `transition:` timing at 60 FPS), rounded corners, linear/radial/conic gradients, drop shadows, backdrop blur, rounded `overflow: hidden` clipping, and native Blender hover cursors.
+- **Modern CSS layout & effects**: Flexbox, **CSS Grid** (`display: grid`, `fr`, `repeat()`, `auto-fit`/`auto-fill`, `minmax()`, `grid-column`/`grid-row` spans), rounded corners, linear/radial/conic gradients, drop shadows, backdrop blur, rounded `overflow: hidden` clipping, and native Blender hover cursors.
 - **Automatic Blender theme sync**: Live `--bl-*` CSS variables, `.bl-theme-dark` / `.bl-theme-light` classes, and `@media (theme: dark | light)` queries that update instantly when users switch Blender themes (Blender 4.x and 5.x).
 - **Crisp HiDPI visuals**: Automatic UI scaling, sharp text rendering with Blender's bundled **Inter** and monospace fonts, plus custom `.woff2` / `.ttf` / `.otf` font loading.
 - **Vector SVG icons & live previews**: 16 built-in icons, folder auto-loading for icon packs (Lucide, Tabler, Heroicons), and zero-disk `blendcss://` live textures from `bpy.types.Image` or NumPy arrays.
@@ -108,10 +110,8 @@ Enable your addon in Blender, press **`N`** in the 3D Viewport, and open **My Ta
 ## Not Yet Implemented (Roadmap)
 
 - **macOS support** (Apple Silicon & Intel binaries)
-- **CSS Grid** (`display: grid` — use Flexbox instead)
-- **Multiline text inputs & dropdown menus** (numeric inline editing is supported today)
+- **CSS animations & transitions** (`@keyframes`, smooth `transition:` timing)
 - **Blender-specific specialty widgets** (color wheel/picker, curve/gradient ramp editor, collapsible accordions, drag-and-drop list reordering)
-- **Editors outside the 3D Viewport N-Panel** (Node Editor, Image Editor, Properties, floating popovers)
 
 ---
 

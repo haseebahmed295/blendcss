@@ -1,35 +1,118 @@
 import bpy
 from .engine_bridge import HAS_ENGINE, my_engine
 
+
+SPACE_TYPE_TO_CLASS_NAME = {
+    "VIEW_3D": "SpaceView3D",
+    "NODE_EDITOR": "SpaceNodeEditor",
+    "IMAGE_EDITOR": "SpaceImageEditor",
+    "PROPERTIES": "SpaceProperties",
+    "TEXT_EDITOR": "SpaceTextEditor",
+    "SEQUENCE_EDITOR": "SpaceSequenceEditor",
+    "CLIP_EDITOR": "SpaceClipEditor",
+    "GRAPH_EDITOR": "SpaceGraphEditor",
+    "DOPESHEET_EDITOR": "SpaceDopeSheetEditor",
+    "NLA_EDITOR": "SpaceNLA",
+    "OUTLINER": "SpaceOutliner",
+    "FILE_BROWSER": "SpaceFileBrowser",
+    "SPREADSHEET": "SpaceSpreadsheet",
+}
+
+
 class GpuDrawManager:
-    """Helper utilities for Blender 3D Viewport regions, panels, and redraws."""
+    """Helper utilities for Blender editor spaces, regions, panels, and redraws."""
 
     @staticmethod
-    def get_3d_view_ui_region():
-        if not bpy.context.window_manager:
-            return None
-        for window in bpy.context.window_manager.windows:
-            for area in window.screen.areas:
-                if area.type == 'VIEW_3D':
+    def get_space_class(space_type: str):
+        """Maps a Blender `space_type` enum string (e.g. `'NODE_EDITOR'`, `'PROPERTIES'`) to `bpy.types.Space*`."""
+        key = str(space_type or "VIEW_3D").strip().upper()
+        cls_name = SPACE_TYPE_TO_CLASS_NAME.get(key)
+        if cls_name and hasattr(bpy.types, cls_name):
+            return getattr(bpy.types, cls_name)
+        return getattr(bpy.types, "SpaceView3D", None)
+
+    @staticmethod
+    def iter_regions(space_type: str = "VIEW_3D", region_type: str = "UI"):
+        """Yields `(window, area, region)` for every open region matching `space_type` and `region_type`."""
+        wm = getattr(bpy.context, "window_manager", None)
+        if not wm:
+            return
+        sp = str(space_type or "VIEW_3D").strip().upper()
+        rg = str(region_type or "UI").strip().upper()
+        for window in wm.windows:
+            screen = getattr(window, "screen", None)
+            if not screen:
+                continue
+            for area in screen.areas:
+                if area.type == sp:
                     for region in area.regions:
-                        if region.type == 'UI':
-                            return region
+                        if region.type == rg:
+                            yield (window, area, region)
+
+    @staticmethod
+    def get_region(space_type: str = "VIEW_3D", region_type: str = "UI"):
+        """Returns the first visible region matching `space_type` and `region_type`, or None."""
+        for _win, _area, region in GpuDrawManager.iter_regions(space_type, region_type):
+            if region.width > 1 and region.height > 1:
+                return region
+        for _win, _area, region in GpuDrawManager.iter_regions(space_type, region_type):
+            return region
         return None
 
     @staticmethod
-    def tag_redraw_all_3d_views():
-        if not bpy.context.window_manager:
+    def find_region_at_point(mouse_x: int, mouse_y: int, targets=None, window=None):
+        """
+        Finds `(window, area, region)` containing screen coordinates `(mouse_x, mouse_y)`.
+        If `targets` (a set/iterable of `(space_type, region_type)`) is provided, restricts matches to those.
+        """
+        wm = getattr(bpy.context, "window_manager", None)
+        if not wm:
+            return (None, None, None)
+        windows = [window] if window is not None else list(wm.windows)
+        for win in windows:
+            if win is None or getattr(win, "screen", None) is None:
+                continue
+            for area in win.screen.areas:
+                for region in area.regions:
+                    if targets is not None and (area.type, region.type) not in targets:
+                        continue
+                    if region.width <= 1 or region.height <= 1:
+                        continue
+                    if (
+                        region.x <= mouse_x <= region.x + region.width
+                        and region.y <= mouse_y <= region.y + region.height
+                    ):
+                        return (win, area, region)
+        return (None, None, None)
+
+    @staticmethod
+    def get_3d_view_ui_region():
+        return GpuDrawManager.get_region("VIEW_3D", "UI")
+
+    @staticmethod
+    def tag_redraw_space(space_type: str = None):
+        """Tags redraw on all areas matching `space_type` (or all areas if `space_type` is None)."""
+        wm = getattr(bpy.context, "window_manager", None)
+        if not wm:
             return
-        for window in bpy.context.window_manager.windows:
-            for area in window.screen.areas:
-                if area.type == 'VIEW_3D':
+        sp = str(space_type).strip().upper() if space_type else None
+        for window in wm.windows:
+            screen = getattr(window, "screen", None)
+            if not screen:
+                continue
+            for area in screen.areas:
+                if sp is None or area.type == sp:
                     area.tag_redraw()
 
     @staticmethod
-    def get_panel_dimensions():
+    def tag_redraw_all_3d_views():
+        GpuDrawManager.tag_redraw_space("VIEW_3D")
+
+    @staticmethod
+    def get_panel_dimensions(space_type: str = "VIEW_3D", region_type: str = "UI"):
         if not HAS_ENGINE or not my_engine:
             return []
-        ui_region = GpuDrawManager.get_3d_view_ui_region()
+        ui_region = GpuDrawManager.get_region(space_type, region_type)
         if not ui_region:
             return []
         panels = my_engine.get_region_panels(ui_region.as_pointer())
@@ -46,10 +129,10 @@ class GpuDrawManager:
         return panel_data
 
     @staticmethod
-    def is_panel_active(target_category: str = "My Engine"):
+    def is_panel_active(target_category: str = "My Engine", space_type: str = "VIEW_3D", region_type: str = "UI"):
         if not HAS_ENGINE or not my_engine:
             return False
-        ui_region = GpuDrawManager.get_3d_view_ui_region()
+        ui_region = GpuDrawManager.get_region(space_type, region_type)
         if not ui_region or ui_region.width <= 1:
             return False
         active_tab = my_engine.get_active_category(ui_region.as_pointer())
