@@ -194,5 +194,5 @@ Loaded automatically unless `default_styles = False`:
 - **Typography**: `.bl-heading`, `.bl-h1`, `.bl-h2`, `.bl-h3`
 - **Buttons**: `.bl-btn`, `.bl-btn-flex`, `.bl-btn-primary`, `.bl-btn-ghost`, `.bl-btn-danger`, `.bl-btn-icon`
 - **Badges & Progress**: `.bl-badge`, `.bl-badge-accent`, `.bl-badge-success`, `.bl-badge-warning`, `.bl-badge-error`, `.bl-progress`, `.bl-progress-fill`
-- **Inputs**: `.bl-num-row`, `.bl-num-label`, `.bl-num-box`, `.bl-num-val`, `.bl-toggle-row`, `.bl-toggle-info`, `.bl-toggle-label`, `.bl-toggle-sub`, `.bl-switch`, `.bl-switch.is-on`, `.bl-switch-thumb`
+- **Inputs**: `.bl-num-row`, `.bl-num-label`, `.bl-num-box`, `.bl-num-val`, `.bl-toggle-row`, `.bl-toggle-info`, `.bl-toggle-label`, `.bl-toggle-sub`, `.bl-switch`, `.bl-switch.is-on`, `.bl-switch-thumb`, `.bl-input-col`, `.bl-input-box`, `.bl-textarea-box`, `.bl-dropdown-trigger`, `.bl-dropdown-val`
 - **Tabs & Choices**: `.bl-tabs`, `.bl-tab`, `.bl-tab.is-active`, `.bl-choice-group`, `.bl-choice-item`, `.bl-choice-item.is-active`

@@ -112,7 +112,6 @@ Enable your addon in Blender, press **`N`** in the 3D Viewport, and open **My Ta
 - **macOS support** (Apple Silicon & Intel binaries)
 - **CSS Grid** (`display: grid` — use Flexbox instead)
 - **CSS animations & transitions** (`@keyframes`, smooth `transition:` timing)
-- **Multiline text inputs & dropdown menus** (numeric inline editing is supported today)
 - **Blender-specific specialty widgets** (color wheel/picker, curve/gradient ramp editor, collapsible accordions, drag-and-drop list reordering)
 
 ---

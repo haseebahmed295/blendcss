@@ -42,6 +42,8 @@ from .blendcss import (
     ToggleBinding,
     ChoiceBinding,
     TextBinding,
+    TextInputBinding,
+    DropdownBinding,
     OperatorBinding,
     ColorBinding,
     CurveBinding,

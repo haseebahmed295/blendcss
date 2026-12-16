@@ -2353,7 +2353,7 @@ class UIBuilder(_ContainerMixin):
         """Patches changed text, classes, inline styles, attrs, visibility, bindings, and events in-place."""
         bound_text_ids = set()
         for kind, args, _ in self._pending_bindings:
-            if kind in ("number", "text"):
+            if kind in ("number", "text", "text_input"):
                 bound_text_ids.add(args[0])
             elif kind == "color_picker":
                 if args[3].get("hex_id"):
