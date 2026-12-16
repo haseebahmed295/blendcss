@@ -145,9 +145,15 @@ Safely evaluates arithmetic expressions using Python's `ast` module without `eva
 
 ---
 
-## Text Input & Dropdown Bindings
+## Specialty Widget Bindings & Evaluators
 
 | Class | Document Method | Description |
 |---|---|---|
-| `TextInputBinding` | `doc.bind_text_input(...)` | Two-way editable single-line or multiline text binding with clipboard, selection, and caret state. |
-| `DropdownBinding` | `doc.bind_dropdown(...)` | Two-way dropdown menu binding synced to an unclipped `DropdownOverlay`. |
+| `ColorBinding` | `doc.bind_color_picker(...)` | Two-way RGB/RGBA binding driving an interactive GPU HSV wheel + Value/Alpha bars. |
+| `CurveBinding` | `doc.bind_curve_editor(...)` | Two-way 2D spline binding supporting `[(x, y), ...]` lists or Blender `CurveMapping`/`CurveMap`. |
+| `ColorRampBinding` | `doc.bind_color_ramp(...)` | Two-way gradient ramp binding supporting `[(pos, rgba), ...]` lists or Blender `ColorRamp`. |
+| `ReorderListBinding` | `doc.bind_reorder_list(...)` | Vertical drag-and-drop list reorder binding supporting Python lists or `CollectionProperty.move()`. |
+
+- `blendcss.evaluate_curve(points, x, mode="SMOOTH") -> float`
+- `blendcss.evaluate_ramp(stops, t, interpolation="LINEAR") -> tuple`
+- `blendcss.parse_hex_color(hex_str, fallback=(1, 1, 1, 1)) -> tuple`

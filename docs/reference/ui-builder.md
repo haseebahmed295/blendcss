@@ -10,6 +10,7 @@ All container and element methods accept common keyword arguments: `id`, `cls`, 
 |---|---|---|---|
 | `ui.row` | `row(*, gap=None, align=None, justify=None, ...)` | `.bl-row` | Horizontal Flexbox container. |
 | `ui.col` | `col(*, gap=None, align=None, justify=None, ...)` | `.bl-col` | Vertical Flexbox container. |
+| `ui.accordion` | `accordion(title, *, open=False, bind=None, group=None, subtitle=None, icon=None, badge=None, ...)` | `.bl-accordion` | Collapsible container (`with ui.accordion(...):`) with persistent state and optional exclusive `group`. |
 | `ui.card` | `card(*, title=None, subtitle=None, ...)` | `.bl-card` | Blender-themed card with optional header title and subtitle. |
 | `ui.section` | `section(title: str, ...)` | `.bl-section` | Titled vertical group. |
 | `ui.div` | `div(text=None, ...)` | — | Generic `<div>` container. |
@@ -154,22 +155,14 @@ ui.tabs(items, *, value=None, bind=None, target=None, prop=None, active_class="i
 ui.choice(items, *, value=None, bind=None, target=None, prop=None, active_class="is-active", on_change=None, id=None, cls="", item_cls="", style=None, visible=True, **attrs)
 ```
 
-### `ui.text_input(...)` and `ui.textarea(...)`
+## Blender Specialty Widgets
 
-Editable single-line and multiline text controls supporting cursor navigation, Shift-selection, `Ctrl+A`/`C`/`X`/`V` Blender clipboard integration, blinking caret, undo push, and two-way bindings.
-
-```python
-ui.text_input(label=None, *, value=None, bind=None, placeholder="", multiline=False, rows=3, max_length=None, read_only=False, on_change=None, on_commit=None, ...)
-ui.textarea(label=None, *, value=None, bind=None, rows=3, placeholder="", max_length=None, read_only=False, on_change=None, on_commit=None, ...)
-```
-
-### `ui.dropdown(...)` / `ui.select(...)`
-
-Unclipped floating dropdown menu rendered via `draw_overlay()` with auto flip-up, scroll wheel, keyboard navigation (`Up`/`Down`/`Enter`/`Esc`), and optional live filtering (`searchable=True`).
-
-```python
-ui.dropdown(items, label=None, *, value=None, bind=None, placeholder="Select...", searchable=False, max_visible=8, on_change=None, ...)
-```
+| Method | Signature | Description |
+|---|---|---|
+| `ui.color_picker` | `color_picker(label=None, *, bind=None, alpha=True, height=128, expanded=True, on_change=None, ...)` | GPU HSV color wheel + Value/Alpha bars + clickable swatch & Hex readout. |
+| `ui.curve_editor` | `curve_editor(label=None, *, bind=None, curve_index=0, height=136, mode="SMOOTH", show_toolbar=True, on_change=None, ...)` | Interactive 2D `[0,1]x[0,1]` spline editor (`SMOOTH`, `LINEAR`, `STEP`), compatible with point lists or Blender `CurveMapping`/`CurveMap`. |
+| `ui.color_ramp` | `color_ramp(label=None, *, bind=None, height=44, interpolation="LINEAR", show_toolbar=True, on_change=None, on_select=None, ...)` | Multi-stop GPU gradient bar with draggable stops (`LINEAR`, `EASE`, `CONSTANT`), compatible with stop lists or Blender `ColorRamp`. |
+| `ui.reorder_list` | `reorder_list(items=None, *, bind=None, selected_bind=None, label_fn=None, badge_fn=None, on_reorder=None, on_select=None, ...)` | Vertical drag-and-drop reorderable list supporting Python `list` and Blender `CollectionProperty.move()`. |
 
 ---
 

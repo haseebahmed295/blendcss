@@ -21,7 +21,12 @@ from .binding import (
     _merge_operator_props,
     safe_eval_math,
 )
-from .dropdown import DropdownOverlay
+from .specialty import (
+    ColorBinding,
+    CurveBinding,
+    ColorRampBinding,
+    ReorderListBinding,
+)
 from .css_shaders import CssEffectsState
 from .theme import BlenderTheme
 from ..core.rmlui_bridge import (
@@ -234,19 +239,9 @@ class UICssDocument(UIElement):
         self._edit_binding = None
         self._edit_buffer = ""
 
-        # Editable Text Input / Multiline Textarea state
-        self._text_input_bindings = {}
-        self._pending_text_input_binding = None
-        self._text_edit_binding = None
-        self._text_edit_buffer = ""
-        self._text_edit_cursor = 0
-        self._text_edit_sel_anchor = None
-        self._caret_blink_last = 0.0
-        self._caret_visible = True
-
-        # Floating Dropdown Menu state
-        self._dropdown_bindings = {}
-        self._active_dropdown = None
+        # Blender Specialty GPU Widgets (ColorPicker, CurveEditor, ColorRamp, ReorderList)
+        self._specialty_widgets = []
+        self._active_specialty_drag = None
 
         self._last_vertex_bytes = b""
         self._last_frame_sig = None
@@ -268,18 +263,12 @@ class UICssDocument(UIElement):
                 self._commit_inline_edit()
             except Exception:
                 pass
-        if self._text_edit_binding:
-            try:
-                self._commit_text_edit()
-            except Exception:
-                pass
-        self._active_dropdown = None
+        self._active_specialty_drag = None
         if UICssDocument._ACTIVE_CURSOR_OWNER is self:
             self.restore_cursor(owner=self)
         self.bindings.clear()
         self._reactive_bindings.clear()
-        self._text_input_bindings.clear()
-        self._dropdown_bindings.clear()
+        self._specialty_widgets.clear()
         self._hidden_displays.clear()
 
         if self._document and self._document.is_valid():
@@ -954,7 +943,10 @@ class UICssDocument(UIElement):
     def tag_update(self):
         """Tags document layout for re-computation and redraw."""
         self._needs_update = True
-        GpuDrawManager.tag_redraw_all_3d_views()
+        if hasattr(GpuDrawManager, "tag_redraw_space"):
+            GpuDrawManager.tag_redraw_space(self._space_type)
+        else:
+            GpuDrawManager.tag_redraw_all_3d_views()
 
     def measure_content_height(self) -> float:
         """Measures the actual document content height from RmlUi DOM tree."""
@@ -1396,111 +1388,113 @@ class UICssDocument(UIElement):
         self._reactive_bindings.append(b)
         return b
 
-    def bind_text_input(
+    def bind_color_picker(
         self,
-        element_id: str,
+        canvas_id: str,
         target,
         prop_name: str,
         *,
-        hit_id: str = None,
-        multiline: bool = False,
-        placeholder: str = "",
-        max_length: int = None,
-        read_only: bool = False,
+        swatch_id: str = None,
+        hex_id: str = None,
+        alpha: bool = True,
         on_change=None,
-        on_commit=None,
-    ) -> TextInputBinding:
-        """Binds an editable single-line or multiline text field to an object/RNA/dict string property."""
-        b = TextInputBinding(
-            element_id=element_id,
+    ) -> ColorBinding:
+        """Binds an interactive GPU HSV color wheel + Value/Alpha bars to an RGB/RGBA property."""
+        b = ColorBinding(
+            canvas_id=canvas_id,
             target=target,
             prop_name=prop_name,
-            hit_id=hit_id,
-            multiline=multiline,
-            placeholder=placeholder,
-            max_length=max_length,
-            read_only=read_only,
+            swatch_id=swatch_id,
+            hex_id=hex_id,
+            alpha=alpha,
             on_change=on_change,
-            on_commit=on_commit,
         )
-        self._text_input_bindings[element_id] = b
-        cur = b.get_value()
-        b._cached_val = cur
-        self._render_text_input_idle(b, cur)
-
-        target_hit_id = hit_id or element_id
-        def _on_ti_mousedown():
-            if self._text_input_bindings.get(element_id) is b and not b.read_only:
-                self._pending_text_input_binding = b
-        self.on(target_hit_id, "mousedown", _on_ti_mousedown)
+        b.sync(self)
+        self._specialty_widgets.append(b)
         return b
 
-    def bind_dropdown(
+    def bind_curve_editor(
         self,
-        element_id: str,
-        items,
+        canvas_id: str,
+        target,
+        prop_name: str = None,
+        *,
+        curve_index: int = 0,
+        mode: str = "SMOOTH",
+        on_change=None,
+    ) -> CurveBinding:
+        """Binds an interactive GPU 2D spline curve editor to a list of `(x, y)` points or Blender `CurveMap`."""
+        b = CurveBinding(
+            canvas_id=canvas_id,
+            target=target,
+            prop_name=prop_name,
+            curve_index=curve_index,
+            mode=mode,
+            on_change=on_change,
+        )
+        self._specialty_widgets.append(b)
+        return b
+
+    def bind_color_ramp(
+        self,
+        canvas_id: str,
+        target,
+        prop_name: str = None,
+        *,
+        interpolation: str = "LINEAR",
+        swatch_id: str = None,
+        pos_id: str = None,
+        on_change=None,
+        on_select=None,
+    ) -> ColorRampBinding:
+        """Binds an interactive GPU gradient/color ramp editor to a stop list or Blender `ColorRamp`."""
+        b = ColorRampBinding(
+            canvas_id=canvas_id,
+            target=target,
+            prop_name=prop_name,
+            interpolation=interpolation,
+            swatch_id=swatch_id,
+            pos_id=pos_id,
+            on_change=on_change,
+            on_select=on_select,
+        )
+        b.sync(self)
+        self._specialty_widgets.append(b)
+        return b
+
+    def bind_reorder_list(
+        self,
+        container_id: str,
+        item_ids: list,
         target,
         prop_name: str,
         *,
-        value_el_id: str = None,
-        placeholder: str = "Select...",
-        searchable: bool = False,
-        max_visible: int = 8,
-        on_change=None,
-    ) -> DropdownBinding:
-        """Binds a dropdown trigger element to an unclipped floating select menu."""
-        b = DropdownBinding(
-            element_id=element_id,
-            items=items,
+        selected_target=None,
+        selected_prop: str = None,
+        on_reorder=None,
+        on_select=None,
+    ) -> ReorderListBinding:
+        """Binds vertical drag-and-drop reordering to a list container and Python list / CollectionProperty."""
+        b = ReorderListBinding(
+            container_id=container_id,
+            item_ids=item_ids,
             target=target,
             prop_name=prop_name,
-            value_el_id=value_el_id,
-            placeholder=placeholder,
-            searchable=searchable,
-            max_visible=max_visible,
-            on_change=on_change,
+            selected_target=selected_target,
+            selected_prop=selected_prop,
+            on_reorder=on_reorder,
+            on_select=on_select,
         )
-        self._dropdown_bindings[element_id] = b
-        self._reactive_bindings.append(b)
-        cur = b.get_value()
-        b._cached_val = cur
-        self.set_text(b.value_el_id, b.get_display_label(cur))
-
-        def _on_dd_click():
-            if self._active_dropdown is not None and self._active_dropdown.binding is b:
-                self.close_dropdown()
-            else:
-                self.open_dropdown(b)
-        self.on(element_id, "click", _on_dd_click)
+        b.sync(self)
+        self._specialty_widgets.append(b)
         return b
-
-    def open_dropdown(self, binding: DropdownBinding):
-        """Opens the floating overlay menu for a bound dropdown widget."""
-        if self._edit_binding:
-            self._commit_inline_edit()
-        if self._text_edit_binding:
-            self._commit_text_edit()
-        self._active_dropdown = DropdownOverlay(self, binding)
-        self.is_focused = True
-        self.add_class(binding.element_id, "is-open")
-        self.tag_update()
-
-    def close_dropdown(self):
-        """Closes any open floating dropdown menu."""
-        if self._active_dropdown is not None:
-            eid = self._active_dropdown.binding.element_id
-            self._active_dropdown = None
-            self.remove_class(eid, "is-open")
-            self.is_focused = False
-            self.tag_update()
 
     def unbind_all(self):
-        """Clears all registered numeric, text, dropdown, and reactive DOM bindings."""
+        """Clears all registered numeric, specialty, and reactive DOM bindings."""
         self.bindings.clear()
         self._reactive_bindings.clear()
-        self._text_input_bindings.clear()
-        self._dropdown_bindings.clear()
-        self._active_dropdown = None
+        self._specialty_widgets.clear()
+        self._active_specialty_drag = None
 
     def sync_bindings(self):
         """Synchronizes all bound properties into DOM elements."""
@@ -1529,6 +1523,9 @@ class UICssDocument(UIElement):
                     self._render_text_input_idle(tb, cur_txt)
             for rb in list(self._reactive_bindings):
                 rb.sync(self)
+            for sw in list(self._specialty_widgets):
+                if hasattr(sw, "sync"):
+                    sw.sync(self)
         finally:
             self._syncing_bindings = False
 
@@ -2030,14 +2027,14 @@ class UICssDocument(UIElement):
         if not self.visible or not self.enabled or not self._context or not self._context.is_valid():
             return False
 
-        # Open floating dropdown overlay (can extend outside panel bounds)
-        if self._active_dropdown is not None:
-            res = self._active_dropdown.handle_mouse(event, mouse_x, mouse_y, origin_x, origin_y)
-            if res == "CLOSE":
-                self.close_dropdown()
-                return True
-            if res == "CONSUMED":
-                return True
+        # Active Specialty Widget Drag (Color Wheel / Curve / Ramp / Reorder)
+        if self._active_specialty_drag is not None:
+            sw = self._active_specialty_drag
+            sw.handle_event(self, event, mouse_x, mouse_y, origin_x, origin_y)
+            if not sw.is_dragging:
+                self._active_specialty_drag = None
+                self.is_dragging = False
+            return True
 
         # Transform to local widget space (origin: top-left)
         panel_left = origin_x + self.x
@@ -2138,9 +2135,25 @@ class UICssDocument(UIElement):
                 return True
             return False
 
+        elif event.type == 'RIGHTMOUSE' and event.value == 'PRESS' and is_inside:
+            for sw in self._specialty_widgets:
+                if sw.handle_event(self, event, mouse_x, mouse_y, origin_x, origin_y):
+                    return True
+
         elif event.type == 'LEFTMOUSE':
             if event.value == 'PRESS':
                 if is_inside:
+                    # Check interactive GPU specialty widgets first
+                    for sw in self._specialty_widgets:
+                        if sw.handle_event(self, event, mouse_x, mouse_y, origin_x, origin_y):
+                            if self._edit_binding:
+                                self._commit_inline_edit()
+                            if sw.is_dragging:
+                                self._active_specialty_drag = sw
+                                self.is_dragging = True
+                            self.is_focused = True
+                            self.tag_update()
+                            return True
                     # Let RmlUi's native DOM hit-testing dispatch mousedown so hidden
                     # elements inside display:none containers (e.g. inactive tabs)
                     # never intercept clicks or drags with stale cached coordinates.
@@ -2530,6 +2543,7 @@ class UICssDocument(UIElement):
             blit_batch.draw(blit_shader)
 
             gpu.state.blend_set(prev_blend)
+            self._draw_specialty_inline(origin_x, origin_y)
             return
 
         # =========================================================================
@@ -2620,13 +2634,26 @@ class UICssDocument(UIElement):
         finally:
             self._restore_viewport_scissor(prev_viewport, prev_scissor)
             gpu.state.blend_set(prev_blend)
+        self._draw_specialty_inline(origin_x, origin_y)
+
+    def _draw_specialty_inline(self, origin_x=0, origin_y=0):
+        """Draws inline GPU specialty canvases (HSV Wheel, Curve Editor, Color Ramp) aligned to DOM slots."""
+        if not self._specialty_widgets:
+            return
+        for sw in self._specialty_widgets:
+            if hasattr(sw, "draw"):
+                try:
+                    sw.draw(self, origin_x, origin_y)
+                except Exception:
+                    pass
 
     def draw_overlay(self, origin_x=0, origin_y=0):
-        """Draws unclipped floating dropdown overlays above panel scissor regions."""
+        """Draws unclipped floating drag-reorder overlays above panel scissor regions."""
         if not self.visible or not self._is_ready:
             return
-        if self._active_dropdown is not None:
-            try:
-                self._active_dropdown.draw(origin_x, origin_y)
-            except Exception:
-                pass
+        for sw in self._specialty_widgets:
+            if hasattr(sw, "draw_overlay"):
+                try:
+                    sw.draw_overlay(self, origin_x, origin_y)
+                except Exception:
+                    pass
