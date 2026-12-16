@@ -33,6 +33,10 @@ from .panel import (
     unregister,
     get_panel,
 )
+from .popover import (
+    Popover,
+    close_all_popovers,
+)
 from .ui import (
     UIBuilder,
     UINode,
@@ -51,7 +55,16 @@ from .widgets import (
     ToggleBinding,
     ChoiceBinding,
     TextBinding,
+    TextInputBinding,
+    DropdownBinding,
     OperatorBinding,
+    ColorBinding,
+    CurveBinding,
+    ColorRampBinding,
+    ReorderListBinding,
+    evaluate_curve,
+    evaluate_ramp,
+    parse_hex_color,
     resolve_operator,
     get_operator_info,
     safe_eval_math,
@@ -69,6 +82,8 @@ __version__ = "2.0.0"
 __all__ = [
     # High-Level Panel & UI Builder API
     "Panel",
+    "Popover",
+    "close_all_popovers",
     "on",
     "register",
     "unregister",
@@ -104,7 +119,16 @@ __all__ = [
     "ToggleBinding",
     "ChoiceBinding",
     "TextBinding",
+    "TextInputBinding",
+    "DropdownBinding",
     "OperatorBinding",
+    "ColorBinding",
+    "CurveBinding",
+    "ColorRampBinding",
+    "ReorderListBinding",
+    "evaluate_curve",
+    "evaluate_ramp",
+    "parse_hex_color",
     "resolve_operator",
     "get_operator_info",
     "safe_eval_math",
