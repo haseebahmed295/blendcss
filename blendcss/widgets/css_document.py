@@ -956,6 +956,7 @@ class UICssDocument(UIElement):
             tagged_body,
             convert_px=self.hi_dpi,
             declared_families=declared_families,
+            anim_info_out=anim_info,
         )
         self._grid_plans = grid_plans
         if self.auto_height and not self._EXPLICIT_ROOT_ID_RE.search(body_content):
@@ -971,6 +972,44 @@ class UICssDocument(UIElement):
     {body_content}
 </body>
 </rml>"""
+
+    def _apply_anim_metadata(self, anim_info: dict):
+        self._has_animations = bool(anim_info.get("has_animations", False))
+        self._has_transitions = bool(anim_info.get("has_transitions", False))
+        self._max_transition_dur = float(anim_info.get("max_transition_duration", 0.0))
+        if self._has_animations:
+            dur = float(anim_info.get("max_anim_duration", 0.0))
+            if dur > 0.0:
+                self._anim_active_until = max(self._anim_active_until, time.monotonic() + min(dur, 1e9))
+
+    def notify_transition_activity(self, duration: float = None):
+        """Activates the 60fps transition frame ticker for the duration of active CSS transitions."""
+        if not self._has_transitions and duration is None:
+            return
+        dur = float(duration) if duration is not None else max(0.25, self._max_transition_dur)
+        self._anim_active_until = max(self._anim_active_until, time.monotonic() + dur + 0.15)
+
+    def has_active_animation(self) -> bool:
+        """Returns True if this document has active CSS animations or transitions."""
+        if not self.visible or not self._is_ready or not self._context or not self._context.is_valid():
+            return False
+        if self._has_animations:
+            return True
+        return time.monotonic() < self._anim_active_until
+
+    def tick_animation(self) -> bool:
+        """Advances RmlUi animations/transitions by one frame; returns True if visual output changed."""
+        if not self._context or not self._context.is_valid() or not self._is_ready:
+            return False
+        if self._has_animations or time.monotonic() < self._anim_active_until:
+            self._context.update()
+            self._context.render()
+            cur_sig = self._current_frame_signature()
+            if cur_sig != self._last_frame_sig:
+                self._last_frame_sig = cur_sig
+                self._needs_update = True
+                return True
+        return False
 
     def tag_update(self):
         """Tags document layout for re-computation and redraw."""
@@ -1140,6 +1179,7 @@ class UICssDocument(UIElement):
                 val_str = self._convert_value_px_to_dp(val_str)
             elem.set_property(prop_name, val_str)
 
+        self.notify_transition_activity()
         self.tag_update()
         return True
 
@@ -1180,6 +1220,7 @@ class UICssDocument(UIElement):
                 changed = True
         if changed:
             elem.set_attribute("class", " ".join(classes))
+            self.notify_transition_activity()
             self.tag_update()
         return True
 
@@ -2002,6 +2043,7 @@ class UICssDocument(UIElement):
 
         if self._context and self._context.is_valid() and hasattr(self._context, "process_mouse_leave"):
             self._context.process_mouse_leave()
+            self.notify_transition_activity()
             self._context.update()
             self._context.render()
             self._last_frame_sig = self._current_frame_signature()
@@ -2171,6 +2213,7 @@ class UICssDocument(UIElement):
             self._sync_cursor(window=window)
 
             if state_changed:
+                self.notify_transition_activity()
                 self.tag_update()
                 return True
             return False
@@ -2248,6 +2291,7 @@ class UICssDocument(UIElement):
 
                     self.pressed = True
                     self.is_focused = True
+                    self.notify_transition_activity()
                     self.tag_update()
                     return True
                 else:
@@ -2261,6 +2305,7 @@ class UICssDocument(UIElement):
                 self.pressed = False
                 self._context.process_mouse_up(0)
                 if was_pressed:
+                    self.notify_transition_activity()
                     self.tag_update()
                     return True
 

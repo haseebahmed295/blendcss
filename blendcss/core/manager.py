@@ -255,7 +255,47 @@ class GpuManager:
         for sp in changed_spaces:
             GpuDrawManager.tag_redraw_space(sp)
 
+        if self.draw_handle is not None:
+            self._ensure_anim_timer()
+
         return TIMER_INTERVAL
+
+    def _ensure_anim_timer(self):
+        if self._anim_timer_active:
+            return
+        for canvas in self.canvases:
+            if not canvas.is_visible:
+                continue
+            for w in canvas.widgets:
+                if hasattr(w, "has_active_animation") and w.has_active_animation():
+                    self._anim_timer_active = True
+                    if not bpy.app.timers.is_registered(self._animation_tick):
+                        bpy.app.timers.register(self._animation_tick, first_interval=ANIM_TIMER_INTERVAL)
+                    return
+
+    def _animation_tick(self):
+        if self.draw_handle is None:
+            self._anim_timer_active = False
+            return None
+        still_needed = False
+        dirty = False
+        for canvas in self.canvases:
+            if not canvas.is_visible:
+                continue
+            for w in canvas.widgets:
+                if hasattr(w, "has_active_animation") and w.has_active_animation():
+                    still_needed = True
+                    try:
+                        if w.tick_animation():
+                            dirty = True
+                    except Exception:
+                        pass
+        if dirty:
+            GpuDrawManager.tag_redraw_all_3d_views()
+        if not still_needed:
+            self._anim_timer_active = False
+            return None
+        return ANIM_TIMER_INTERVAL
 
     def teardown_draw_handler(self):
         self.is_modal_running = False
