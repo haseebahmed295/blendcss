@@ -110,15 +110,15 @@ Enable your addon in Blender, press **`N`** in the 3D Viewport, and open **My Ta
 ## Roadmap
 
 ### Top Priority
-- **Full Multi-Editor & Region Expansion**: Harden and expand support so BlendCSS works seamlessly across all Blender editors — including **Shader / Geometry / Compositor Node Editors**, **UV / Image Editor**, **Properties**, **Video Sequencer**, **Graph Editor / Dope Sheet / Timeline**, **Text Editor**, and **Outliner** — along with broader region coverage (headers, toolbars, viewport overlays, and floating popovers).
-- **Performance Improvements**: Reduce per-frame layout/render overhead, optimize dirty-region repaints and GPU texture uploads, and keep complex UIs smooth at high refresh rates.
+- **Full Multi-Editor & Region Expansion** ([#7](https://github.com/haseebahmed295/blendcss/issues/7)): Harden and expand support so BlendCSS works seamlessly across all Blender editors — including **Shader / Geometry / Compositor Node Editors**, **UV / Image Editor**, **Properties**, **Video Sequencer**, **Graph Editor / Dope Sheet / Timeline**, **Text Editor**, and **Outliner** — along with broader region coverage (headers, toolbars, viewport overlays, and floating popovers).
+- **Performance Improvements** ([#8](https://github.com/haseebahmed295/blendcss/issues/8)): Reduce per-frame layout/render overhead, optimize dirty-region repaints and GPU texture uploads, and keep complex UIs smooth at high refresh rates.
 
 ### Upcoming
-- **Custom Menus**: First-class API for creating menus — including right-click context menus, header/dropdown menus, pie menus, and keyboard-navigable command palettes.
-- **Specialized Whole Editors**: Ability to build complete, standalone custom editors powered by BlendCSS (beyond N-Panels and popovers).
-- **macOS Support**: Prebuilt Apple Silicon (`arm64`) and Intel (`x86_64`) binaries.
-- **Rich Data Widgets**: Virtualized tables, tree views / outliner-style hierarchies, and asset/thumbnail grids.
-- **Automated Cross-Version CI & Test Suite**: Headless Blender regression tests across Blender 4.2 LTS, 4.5 LTS, and 5.x.
+- **Custom Menus** ([#9](https://github.com/haseebahmed295/blendcss/issues/9)): First-class API for creating menus — including right-click context menus, header/dropdown menus, pie menus, and keyboard-navigable command palettes.
+- **Specialized Whole Editors** ([#10](https://github.com/haseebahmed295/blendcss/issues/10)): Ability to build complete, standalone custom editors powered by BlendCSS (beyond N-Panels and popovers).
+- **macOS Support** ([#11](https://github.com/haseebahmed295/blendcss/issues/11)): Prebuilt Apple Silicon (`arm64`) and Intel (`x86_64`) binaries.
+- **Rich Data Widgets** ([#12](https://github.com/haseebahmed295/blendcss/issues/12)): Virtualized tables, tree views / outliner-style hierarchies, and asset/thumbnail grids.
+- **Automated Cross-Version CI & Test Suite** ([#13](https://github.com/haseebahmed295/blendcss/issues/13)): Headless Blender regression tests across Blender 4.2 LTS, 4.5 LTS, and 5.x.
 
 ---
 
