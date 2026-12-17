@@ -91,7 +91,7 @@ Enable your addon in Blender, press **`N`** in the 3D Viewport, and open **My Ta
 
 ### Authoring & Controls
 - **Three ways to build UI**: Immediate-mode `draw(self, ui, context)` (closest to Blender's `Panel.draw`), retained-mode `build(self, ui)` + `on_sync()`, or external `.html` and `.css` files with one-click `self.reload()`.
-- **Ready-to-use widgets**: Cards, sections, rows, columns, dividers, headings, labels, badges, progress bars, buttons, operator buttons, scrubbable number fields, toggle switches, segmented tabs, choice chips, vector icons, and live images.
+- **Ready-to-use widgets**: Cards, sections, rows, columns, dividers, headings, labels, badges, progress bars, buttons, operator buttons, scrubbable number fields, single-line/multiline text inputs (`ui.text_input`, `ui.textarea`), searchable floating dropdowns (`ui.dropdown`), toggle switches, segmented tabs, choice chips, vector icons, and live images.
 - **Blender specialty widgets**: **HSV Color Wheel / Picker (`ui.color_picker`)**, **2D Spline Curve Editor (`ui.curve_editor`)**, **Multi-stop Gradient / Color Ramp Editor (`ui.color_ramp`)**, **Collapsible Accordions (`ui.accordion`)**, and **Drag-and-Drop List Reordering (`ui.reorder_list`)**.
 - **Two-way data bindings**: Bind directly to Blender object/scene properties, Python dicts, or callables. Number fields support horizontal drag-scrubbing (`Shift` fine, `Ctrl` snap) and click-to-type math (`1.5 * 2`, `pi / 2`).
 - **Smart Blender operators**: Buttons wired with `ui.operator(...)` automatically disable when `poll()` returns `False` and run in the right viewport context.
@@ -99,7 +99,7 @@ Enable your addon in Blender, press **`N`** in the 3D Viewport, and open **My Ta
 - **Multi-addon safe**: Setting your own `addon_id` keeps your addon completely isolated from other addons using BlendCSS.
 
 ### Styling, Themes & Assets
-- **Modern CSS layout & effects**: Flexbox, **CSS Grid** (`display: grid`, `fr`, `repeat()`, `auto-fit`/`auto-fill`, `minmax()`, `grid-column`/`grid-row` spans), rounded corners, linear/radial/conic gradients, drop shadows, backdrop blur, rounded `overflow: hidden` clipping, and native Blender hover cursors.
+- **Modern CSS layout & effects**: Flexbox, **CSS Grid** (`display: grid`, `fr`, `repeat()`, `auto-fit`/`auto-fill`, `minmax()`, `grid-column`/`grid-row` spans), **CSS animations & transitions** (`@keyframes`, smooth `transition:` timing with an on-demand 60fps ticker), rounded corners, linear/radial/conic gradients, drop shadows, backdrop blur, rounded `overflow: hidden` clipping, and native Blender hover cursors.
 - **Automatic Blender theme sync**: Live `--bl-*` CSS variables, `.bl-theme-dark` / `.bl-theme-light` classes, and `@media (theme: dark | light)` queries that update instantly when users switch Blender themes (Blender 4.x and 5.x).
 - **Crisp HiDPI visuals**: Automatic UI scaling, sharp text rendering with Blender's bundled **Inter** and monospace fonts, plus custom `.woff2` / `.ttf` / `.otf` font loading.
 - **Vector SVG icons & live previews**: 16 built-in icons, folder auto-loading for icon packs (Lucide, Tabler, Heroicons), and zero-disk `blendcss://` live textures from `bpy.types.Image` or NumPy arrays.
@@ -107,11 +107,18 @@ Enable your addon in Blender, press **`N`** in the 3D Viewport, and open **My Ta
 
 ---
 
-## Not Yet Implemented (Roadmap)
+## Roadmap
 
-- **macOS support** (Apple Silicon & Intel binaries)
-- **CSS animations & transitions** (`@keyframes`, smooth `transition:` timing)
-- **Blender-specific specialty widgets** (color wheel/picker, curve/gradient ramp editor, collapsible accordions, drag-and-drop list reordering)
+### Top Priority
+- **Full Multi-Editor & Region Expansion**: Harden and expand support so BlendCSS works seamlessly across all Blender editors — including **Shader / Geometry / Compositor Node Editors**, **UV / Image Editor**, **Properties**, **Video Sequencer**, **Graph Editor / Dope Sheet / Timeline**, **Text Editor**, and **Outliner** — along with broader region coverage (headers, toolbars, viewport overlays, and floating popovers).
+- **Performance Improvements**: Reduce per-frame layout/render overhead, optimize dirty-region repaints and GPU texture uploads, and keep complex UIs smooth at high refresh rates.
+
+### Upcoming
+- **Custom Menus**: First-class API for creating menus — including right-click context menus, header/dropdown menus, pie menus, and keyboard-navigable command palettes.
+- **Specialized Whole Editors**: Ability to build complete, standalone custom editors powered by BlendCSS (beyond N-Panels and popovers).
+- **macOS Support**: Prebuilt Apple Silicon (`arm64`) and Intel (`x86_64`) binaries.
+- **Rich Data Widgets**: Virtualized tables, tree views / outliner-style hierarchies, and asset/thumbnail grids.
+- **Automated Cross-Version CI & Test Suite**: Headless Blender regression tests across Blender 4.2 LTS, 4.5 LTS, and 5.x.
 
 ---
 
