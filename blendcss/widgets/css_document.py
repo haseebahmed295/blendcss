@@ -1883,7 +1883,7 @@ class UICssDocument(UIElement):
         self._caret_blink_last = now
         self._caret_visible = True
         self.is_focused = True
-        self.is_text_selecting = True
+        self.is_text_selecting = self._text_drag_selecting
         self.is_dragging = self._text_drag_selecting
         self.add_class(binding.hit_id, "is-focused")
         self._render_text_edit_display()
@@ -2446,6 +2446,7 @@ class UICssDocument(UIElement):
                 return True
             elif event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
                 self._text_drag_selecting = False
+                self.is_text_selecting = False
                 self.is_dragging = False
                 if self._text_edit_sel_anchor == self._text_edit_cursor:
                     self._text_edit_sel_anchor = None
@@ -3038,7 +3039,7 @@ class UICssDocument(UIElement):
                     pass
 
     def draw_overlay(self, origin_x=0, origin_y=0):
-        """Draws unclipped floating drag-reorder overlays above panel scissor regions."""
+        """Draws unclipped floating overlays (dropdown menus, drag-reorder ghosts) above panel scissor regions."""
         if not self.visible or not self._is_ready:
             return
         for sw in self._specialty_widgets:
@@ -3047,3 +3048,8 @@ class UICssDocument(UIElement):
                     sw.draw_overlay(self, origin_x, origin_y)
                 except Exception:
                     pass
+        if self._active_dropdown is not None:
+            try:
+                self._active_dropdown.draw(origin_x, origin_y)
+            except Exception:
+                pass

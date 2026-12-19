@@ -481,7 +481,7 @@ DEFAULT_UI_CSS = """
     border-radius: var(--bl-radius);
     background-color: var(--bl-bg-sub);
     border: 1px var(--bl-border-subtle);
-    cursor: grab;
+    cursor: default;
     box-sizing: border-box;
 }
 
@@ -556,11 +556,17 @@ DEFAULT_UI_CSS = """
 }
 
 .bl-caret {
+    display: inline-block;
+    width: 1px;
+    margin-left: -1px;
     color: var(--bl-accent);
-    font-weight: 700;
+    font-weight: 400;
 }
 
 .bl-caret-off {
+    display: inline-block;
+    width: 1px;
+    margin-left: -1px;
     color: transparent;
 }
 

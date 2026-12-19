@@ -1170,7 +1170,7 @@ class ReorderListBinding:
                 self._drag_cur_y = mouse_y
                 if not self._drag_active and abs(mouse_y - self._drag_start_y) >= 4.0 * dp:
                     self._drag_active = True
-                    doc._set_blender_cursor('HAND_CLOSED', owner=doc)
+                    doc._set_blender_cursor('MOVE_Y', owner=doc)
                 if self._drag_active:
                     self._drop_index = self._compute_drop_index(mouse_y)
                     doc.tag_update()

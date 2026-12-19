@@ -446,8 +446,12 @@ class GpuManager:
             return "PASS_THROUGH"
 
         try:
-            # 1. DIRECT ACTIVE DRAG CAPTURE
-            if self.active_drag_info is not None:
+            # 1. DIRECT ACTIVE DRAG CAPTURE (mouse events only; never swallow keyboard events!)
+            is_mouse_ev_global = event.type in {
+                'MOUSEMOVE', 'INBETWEEN_MOUSEMOVE', 'LEFTMOUSE', 'RIGHTMOUSE',
+                'MIDDLEMOUSE', 'WHEELUPMOUSE', 'WHEELDOWNMOUSE',
+            }
+            if self.active_drag_info is not None and is_mouse_ev_global:
                 drag_widget, drag_ox, drag_oy, drag_reg_ptr, drag_sp = self.active_drag_info
                 is_active = getattr(drag_widget, 'is_dragging', False) or getattr(drag_widget, 'is_text_selecting', False)
                 if is_active:
