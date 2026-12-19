@@ -521,6 +521,8 @@ class Popover:
             or getattr(self._doc, "_active_dropdown", None) is not None
         ):
             consumed = self._doc.handle_event(event, rx, ry, content_x, content_y)
+            if not self._is_open or self._doc is None:
+                return "CONSUMED"
             if consumed or inside_win:
                 GpuDrawManager.tag_redraw_space(self._target_space_type)
                 if event.type in {'LEFTMOUSE', 'RIGHTMOUSE', 'MIDDLEMOUSE', 'WHEELUPMOUSE', 'WHEELDOWNMOUSE'}:

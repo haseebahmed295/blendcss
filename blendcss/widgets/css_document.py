@@ -259,7 +259,10 @@ class UICssDocument(UIElement):
         self._text_edit_buffer = ""
         self._text_edit_cursor = 0
         self._text_edit_sel_anchor = None
+        self._text_drag_selecting = False
+        self._text_last_click_time = 0.0
         self._caret_visible = True
+        self._in_rml_event = 0
         self._grid_plans = []
         self._grid_last_width = -1
         self._has_animations = False
@@ -297,21 +300,34 @@ class UICssDocument(UIElement):
         self._specialty_widgets.clear()
         self._hidden_displays.clear()
 
-        if self._document and self._document.is_valid():
-            try:
-                self._document.close()
-            except Exception:
-                pass
-            self._document = None
-
-        if HAS_RMLUI and hasattr(rmlui_engine, "remove_context") and self._context_name:
-            try:
-                rmlui_engine.remove_context(self._context_name)
-            except Exception:
-                pass
-
+        doc_ref = self._document
+        self._document = None
+        ctx_name = self._context_name
+        self._context = None
         self._offscreen_fb = None
         self._offscreen_tex = None
+
+        def _finalize_rml_destroy():
+            if doc_ref and doc_ref.is_valid():
+                try:
+                    doc_ref.close()
+                except Exception:
+                    pass
+            if HAS_RMLUI and hasattr(rmlui_engine, "remove_context") and ctx_name:
+                try:
+                    rmlui_engine.remove_context(ctx_name)
+                except Exception:
+                    pass
+            return None
+
+        # Never delete the C++ Rml::Context while an RmlUi event callback is still on the stack
+        if getattr(self, "_in_rml_event", 0) > 0:
+            try:
+                bpy.app.timers.register(_finalize_rml_destroy, first_interval=0.0)
+            except Exception:
+                pass
+        else:
+            _finalize_rml_destroy()
 
         self._last_vertex_bytes = b""
         self._last_frame_sig = None
@@ -1810,21 +1826,65 @@ class UICssDocument(UIElement):
             elem.set_inner_rml(escaped)
         self._needs_update = True
 
-    def _start_text_edit(self, binding: TextInputBinding):
+    def _hit_test_text_index(self, b: TextInputBinding, local_x: float, local_y: float) -> int:
+        """Estimates character index in `_text_edit_buffer` from click coordinates `(local_x, local_y)`."""
+        buf = self._text_edit_buffer
+        if not buf:
+            return 0
+        elem = self.get_element_by_id(b.element_id)
+        if not elem or not elem.is_valid():
+            return len(buf)
+        pad_x = 8.0 * self._dp_ratio
+        pad_y = 6.0 * self._dp_ratio
+        rel_x = max(0.0, float(local_x) - float(elem.get_absolute_left()) - pad_x)
+        rel_y = max(0.0, float(local_y) - float(elem.get_absolute_top()) - pad_y)
+        char_w = max(4.0, 6.2 * self._dp_ratio)
+        line_h = max(10.0, 15.0 * self._dp_ratio)
+
+        if b.multiline:
+            lines = buf.split("\n")
+            line_idx = max(0, min(len(lines) - 1, int(rel_y // line_h)))
+            col_idx = max(0, min(len(lines[line_idx]), int(round(rel_x / char_w))))
+            offset = sum(len(lines[i]) + 1 for i in range(line_idx))
+            return min(len(buf), offset + col_idx)
+        return max(0, min(len(buf), int(round(rel_x / char_w))))
+
+    def _start_text_edit(self, binding: TextInputBinding, local_x: float = None, local_y: float = None):
         if self._edit_binding:
             self._commit_inline_edit()
         if self._active_dropdown:
             self.close_dropdown()
-        if self._text_edit_binding and self._text_edit_binding is not binding:
+        already_editing = (self._text_edit_binding is binding)
+        if self._text_edit_binding and not already_editing:
             self._commit_text_edit()
-        self._text_edit_binding = binding
-        self._text_edit_buffer = binding.get_value()
-        self._text_edit_cursor = len(self._text_edit_buffer)
-        self._text_edit_sel_anchor = None
-        self._caret_blink_last = time.monotonic()
+
+        now = time.monotonic()
+        is_double_click = already_editing and (now - getattr(self, "_text_last_click_time", 0.0)) < 0.35
+        self._text_last_click_time = now
+
+        if not already_editing:
+            self._text_edit_binding = binding
+            self._text_edit_buffer = binding.get_value()
+
+        if is_double_click:
+            self._text_edit_sel_anchor = 0
+            self._text_edit_cursor = len(self._text_edit_buffer)
+            self._text_drag_selecting = False
+        elif local_x is not None and local_y is not None:
+            idx = self._hit_test_text_index(binding, local_x, local_y)
+            self._text_edit_cursor = idx
+            self._text_edit_sel_anchor = idx
+            self._text_drag_selecting = True
+        else:
+            self._text_edit_cursor = len(self._text_edit_buffer)
+            self._text_edit_sel_anchor = None
+            self._text_drag_selecting = False
+
+        self._caret_blink_last = now
         self._caret_visible = True
         self.is_focused = True
         self.is_text_selecting = True
+        self.is_dragging = self._text_drag_selecting
         self.add_class(binding.hit_id, "is-focused")
         self._render_text_edit_display()
 
@@ -2373,6 +2433,27 @@ class UICssDocument(UIElement):
                     return True
 
         # ---------------------------------------------------------------------
+        # 1.5 Active Inline Text Drag-Selection
+        # ---------------------------------------------------------------------
+        if self._text_drag_selecting and self._text_edit_binding is not None:
+            if event.type in ('MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'):
+                idx = self._hit_test_text_index(self._text_edit_binding, local_x, local_y)
+                if idx != self._text_edit_cursor:
+                    self._text_edit_cursor = idx
+                    self._caret_visible = True
+                    self._render_text_edit_display()
+                    self.tag_update()
+                return True
+            elif event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
+                self._text_drag_selecting = False
+                self.is_dragging = False
+                if self._text_edit_sel_anchor == self._text_edit_cursor:
+                    self._text_edit_sel_anchor = None
+                self._render_text_edit_display()
+                self.tag_update()
+                return True
+
+        # ---------------------------------------------------------------------
         # 2. General Mouse Handling & Binding Hit Detection
         # ---------------------------------------------------------------------
         if event.type in ('MOUSEMOVE', 'INBETWEEN_MOUSEMOVE'):
@@ -2428,17 +2509,29 @@ class UICssDocument(UIElement):
                     # never intercept clicks or drags with stale cached coordinates.
                     self._pending_mousedown_binding = None
                     self._pending_text_input_binding = None
-                    self._context.process_mouse_move(int(local_x), int(local_y))
-                    self._context.process_mouse_down(0)
+                    self._in_rml_event += 1
+                    try:
+                        self._context.process_mouse_move(int(local_x), int(local_y))
+                        self._context.process_mouse_down(0)
+                    finally:
+                        self._in_rml_event -= 1
+                    if self._destroyed or not self._context or not self._context.is_valid():
+                        return True
                     b = self._pending_mousedown_binding
                     self._pending_mousedown_binding = None
                     ti = self._pending_text_input_binding
                     self._pending_text_input_binding = None
 
                     if ti is not None:
-                        self._start_text_edit(ti)
+                        self._start_text_edit(ti, local_x=local_x, local_y=local_y)
                         self._set_blender_cursor('TEXT', window=window, owner=self)
-                        self._context.process_mouse_up(0)
+                        self._in_rml_event += 1
+                        try:
+                            self._context.process_mouse_up(0)
+                        finally:
+                            self._in_rml_event -= 1
+                        if self._destroyed:
+                            return True
                         self.tag_update()
                         return True
 
@@ -2489,7 +2582,13 @@ class UICssDocument(UIElement):
             elif event.value == 'RELEASE':
                 was_pressed = self.pressed
                 self.pressed = False
-                self._context.process_mouse_up(0)
+                self._in_rml_event += 1
+                try:
+                    self._context.process_mouse_up(0)
+                finally:
+                    self._in_rml_event -= 1
+                if self._destroyed or not self._context or not self._context.is_valid():
+                    return True
                 if was_pressed:
                     self.notify_transition_activity()
                     self.tag_update()

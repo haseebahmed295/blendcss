@@ -259,6 +259,8 @@ class Panel:
         if (
             self._doc._scrub_binding is not None
             or self._doc._edit_binding is not None
+            or getattr(self._doc, "_text_edit_binding", None) is not None
+            or getattr(self._doc, "_active_dropdown", None) is not None
             or getattr(self._doc, "_active_specialty_drag", None) is not None
         ):
             return
