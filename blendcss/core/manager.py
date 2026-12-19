@@ -375,16 +375,29 @@ class GpuManager:
                 gpu.state.scissor_test_set(True)
                 gpu.state.scissor_set(scissor_x, scissor_y, scissor_w, scissor_h)
 
-                # Solid background to prevent editor content bleed
-                from ..widgets.theme import BlenderTheme
+                # Solid background to prevent editor content bleed (reuses static unit-quad VBO)
+                shader_2d = getattr(self, "_bg_shader", None)
+                bg_batch = getattr(self, "_bg_unit_batch", None)
+                if shader_2d is None or bg_batch is None:
+                    shader_2d = gpu.shader.from_builtin('UNIFORM_COLOR')
+                    bg_batch = batch_for_shader(
+                        shader_2d,
+                        'TRIS',
+                        {"pos": ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0))},
+                        indices=((0, 1, 2), (2, 3, 0)),
+                    )
+                    self._bg_shader = shader_2d
+                    self._bg_unit_batch = bg_batch
 
-                bg_verts = ((x, y), (x + w, y), (x + w, y + h), (x, y + h))
-                bg_indices = ((0, 1, 2), (2, 3, 0))
-                shader_2d = gpu.shader.from_builtin('UNIFORM_COLOR')
-                bg_batch = batch_for_shader(shader_2d, 'TRIS', {"pos": bg_verts}, indices=bg_indices)
+                from ..widgets.theme import BlenderTheme
                 panel_bg = BlenderTheme.get_panel_bg_rgba() if hasattr(BlenderTheme, "get_panel_bg_rgba") else BlenderTheme.BG_PANEL
+                gpu.matrix.push()
+                gpu.matrix.translate((float(x), float(y)))
+                gpu.matrix.scale((float(w), float(h)))
+                shader_2d.bind()
                 shader_2d.uniform_float("color", panel_bg)
                 bg_batch.draw(shader_2d)
+                gpu.matrix.pop()
 
                 # Update layout sizes
                 for widget in canvas.widgets:

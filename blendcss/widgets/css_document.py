@@ -265,6 +265,8 @@ class UICssDocument(UIElement):
         self._has_transitions = False
         self._max_transition_dur = 0.0
         self._anim_active_until = 0.0
+        self._last_theme_check = 0.0
+        self._bindings_synced_at = 0.0
 
         self._last_vertex_bytes = b""
         self._last_frame_sig = None
@@ -409,6 +411,24 @@ class UICssDocument(UIElement):
             cls._BLIT_SHADER = gpu.shader.create_from_info(info)
         return cls._BLIT_SHADER
 
+    _BLIT_UNIT_BATCH = None
+    _RML_VERTEX_DTYPE = np.dtype([('pos', '<f4', 2), ('uv', '<f4', 2), ('col', 'u1', 4)])
+
+    @classmethod
+    def get_blit_unit_batch(cls):
+        """Cached static 4-vertex unit quad for offscreen blitting (~88 bytes VRAM)."""
+        if cls._BLIT_UNIT_BATCH is None:
+            cls._BLIT_UNIT_BATCH = batch_for_shader(
+                cls.get_blit_shader(),
+                'TRIS',
+                {
+                    "pos": ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)),
+                    "texCoord": ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)),
+                },
+                indices=((0, 1, 2), (0, 2, 3)),
+            )
+        return cls._BLIT_UNIT_BATCH
+
     @classmethod
     def get_dummy_texture(cls):
         """1x1 white fallback texture for untextured draw passes."""
@@ -418,8 +438,14 @@ class UICssDocument(UIElement):
         return cls._DUMMY_TEXTURE
 
     def _get_effective_scale(self) -> int:
-        """Returns the integer SSAA factor clamped to MAX_OFFSCREEN_DIM."""
+        """Returns the integer SSAA factor clamped to MAX_OFFSCREEN_DIM (adaptive 1x during live drags/animations)."""
         if not self.anti_aliasing:
+            return 1
+        if (
+            self._scrub_binding is not None
+            or self._active_specialty_drag is not None
+            or self.has_active_animation()
+        ):
             return 1
         requested = max(1, min(4, int(round(self.scale))))
         w = max(1, int(self.width))
@@ -674,6 +700,9 @@ class UICssDocument(UIElement):
 
         return cls._TEXT_SHADOW_DECL_RE.sub(_repl, css_text)
 
+    _PREPROCESS_CSS_CACHE = {}
+    _PREPROCESS_CSS_CACHE_MAX = 64
+
     @classmethod
     def _preprocess_css(
         cls,
@@ -686,7 +715,20 @@ class UICssDocument(UIElement):
         """Normalizes fonts, @font-face, CSS Grid, animations/transitions, font stacks, text-shadow, gradients, and px->dp units."""
         if not css_text:
             return css_text
-        families = declared_families if declared_families is not None else set()
+        cache_key = (css_text, bool(convert_px))
+        cached = cls._PREPROCESS_CSS_CACHE.get(cache_key)
+        if cached is not None:
+            out, cached_families, g_rules, a_meta = cached
+            if declared_families is not None and cached_families:
+                declared_families.update(cached_families)
+            if grid_rules_out is not None and isinstance(g_rules, dict):
+                grid_rules_out.setdefault("containers", []).extend(g_rules.get("containers", []))
+                grid_rules_out.setdefault("items", []).extend(g_rules.get("items", []))
+            if anim_info_out is not None and isinstance(a_meta, dict):
+                anim_info_out.update(a_meta)
+            return out
+
+        families = set()
         out, ff_blocks = cls._extract_font_face_blocks(css_text, families)
         out = cls._ROOT_SELECTOR_RE.sub("body", out)
         out, g_rules = preprocess_grid_css(out)
@@ -704,6 +746,12 @@ class UICssDocument(UIElement):
             out = cls._convert_css_px_to_dp(out)
         for token, block_str in ff_blocks:
             out = out.replace(token, block_str)
+
+        if declared_families is not None and families:
+            declared_families.update(families)
+        if len(cls._PREPROCESS_CSS_CACHE) >= cls._PREPROCESS_CSS_CACHE_MAX:
+            cls._PREPROCESS_CSS_CACHE.pop(next(iter(cls._PREPROCESS_CSS_CACHE)))
+        cls._PREPROCESS_CSS_CACHE[cache_key] = (out, frozenset(families), g_rules, a_meta)
         return out
 
     @classmethod
@@ -876,6 +924,11 @@ class UICssDocument(UIElement):
             return False
         if not self._context or not self._context.is_valid() or not self._document or not self._document.is_valid():
             return False
+
+        now = time.monotonic()
+        if not force and self._theme_sig is not None and (now - self._last_theme_check) < 0.5:
+            return False
+        self._last_theme_check = now
 
         sig = BlenderTheme.get_theme_signature(use_dp=self.hi_dpi, overrides=self._theme_overrides)
         if not force and sig == self._theme_sig:
@@ -1611,6 +1664,7 @@ class UICssDocument(UIElement):
         """Synchronizes all bound properties into DOM elements."""
         if self._syncing_bindings or not self._document or not self._document.is_valid():
             return
+        self._bindings_synced_at = time.monotonic()
         self._syncing_bindings = True
         try:
             for b in self.bindings.values():
@@ -2462,13 +2516,35 @@ class UICssDocument(UIElement):
             return self._context.get_frame_hash()
         return self._context.get_raw_vertex_bytes()
 
+    def _extract_vertex_arrays(self, doc_h: int):
+        """Zero-copy unpack of RmlUi vertex buffer via get_raw_vertex_bytes() (~40x faster than get_vertices_flat)."""
+        raw_bytes = self._context.get_raw_vertex_bytes() if hasattr(self._context, "get_raw_vertex_bytes") else b""
+        if raw_bytes and (len(raw_bytes) % 20 == 0):
+            verts = np.frombuffer(raw_bytes, dtype=self._RML_VERTEX_DTYPE)
+            pos_all = np.empty((len(verts), 2), dtype=np.float32)
+            pos_all[:, 0] = verts['pos'][:, 0]
+            pos_all[:, 1] = float(doc_h) - verts['pos'][:, 1]
+            uv_all = np.ascontiguousarray(verts['uv'], dtype=np.float32)
+            col_all = np.ascontiguousarray(verts['col'], dtype=np.float32) * np.float32(1.0 / 255.0)
+            return pos_all, uv_all, col_all, raw_bytes
+
+        flat_verts = self._context.get_vertices_flat()
+        if not flat_verts:
+            return None, None, None, b""
+        raw_arr = np.asarray(flat_verts, dtype=np.float32).reshape(-1, 8)
+        pos_all = np.empty((len(raw_arr), 2), dtype=np.float32)
+        pos_all[:, 0] = raw_arr[:, 0]
+        pos_all[:, 1] = float(doc_h) - raw_arr[:, 1]
+        uv_all = np.ascontiguousarray(raw_arr[:, 2:4], dtype=np.float32)
+        col_all = np.ascontiguousarray(raw_arr[:, 4:8], dtype=np.float32)
+        return pos_all, uv_all, col_all, raw_bytes
+
     def _render_to_offscreen(self, offscreen_fb, offscreen_tex, doc_w: int, doc_h: int):
         """Renders all RmlUi commands (geometry, shaders, layers, shadows, blurs) into offscreen buffer."""
         self._context.update()
         self._context.render()
         self._sync_textures()
 
-        flat_verts = self._context.get_vertices_flat()
         indices = self._context.get_indices()
         commands = self._context.get_render_commands() if hasattr(self._context, "get_render_commands") else None
 
@@ -2476,14 +2552,9 @@ class UICssDocument(UIElement):
         target_h = offscreen_tex.height
 
         if commands is not None:
-            if commands and flat_verts and indices:
-                raw_arr = np.asarray(flat_verts, dtype=np.float32).reshape(-1, 8)
-                pos_all = np.ascontiguousarray(
-                    np.column_stack((raw_arr[:, 0], float(doc_h) - raw_arr[:, 1])),
-                    dtype=np.float32,
-                )
-                uv_all = np.ascontiguousarray(raw_arr[:, 2:4], dtype=np.float32)
-                col_all = np.ascontiguousarray(raw_arr[:, 4:8], dtype=np.float32)
+            pos_all, uv_all, col_all, raw_bytes = self._extract_vertex_arrays(doc_h) if (commands and indices) else (None, None, None, b"")
+            self._last_vertex_bytes = raw_bytes
+            if commands and pos_all is not None and indices:
                 ind_arr = np.asarray(indices, dtype=np.int32).reshape(-1, 3)
 
                 sx = 2.0 / float(doc_w)
@@ -2525,14 +2596,9 @@ class UICssDocument(UIElement):
             offscreen_fb.clear(color=(0.0, 0.0, 0.0, 0.0))
             gpu.state.blend_set('ALPHA_PREMULT')
 
-            if batches and flat_verts and indices:
-                raw_arr = np.asarray(flat_verts, dtype=np.float32).reshape(-1, 8)
-                pos_all = np.ascontiguousarray(
-                    np.column_stack((raw_arr[:, 0], float(doc_h) - raw_arr[:, 1])),
-                    dtype=np.float32,
-                )
-                uv_all = np.ascontiguousarray(raw_arr[:, 2:4], dtype=np.float32)
-                col_all = np.ascontiguousarray(raw_arr[:, 4:8], dtype=np.float32)
+            pos_all, uv_all, col_all, raw_bytes = self._extract_vertex_arrays(doc_h) if (batches and indices) else (None, None, None, b"")
+            self._last_vertex_bytes = raw_bytes
+            if batches and pos_all is not None and indices:
                 ind_arr = np.asarray(indices, dtype=np.int32).reshape(-1, 3)
 
                 sx = 2.0 / float(doc_w)
@@ -2603,8 +2669,10 @@ class UICssDocument(UIElement):
         if not self.visible or not self._context or not self._context.is_valid() or not self._is_ready:
             return
 
-        # Synchronize bound Blender RNA properties, theme colors, and HiDPI scale before drawing
-        self.sync_bindings()
+        # Synchronize bound Blender RNA properties (skip if Panel.draw just synced <2ms ago),
+        # throttled theme colors, and HiDPI scale before drawing
+        if (time.monotonic() - self._bindings_synced_at) > 0.002:
+            self.sync_bindings()
         self.sync_theme()
         self._sync_dp_ratio()
 
@@ -2627,30 +2695,26 @@ class UICssDocument(UIElement):
                 finally:
                     self._restore_viewport_scissor(prev_viewport, prev_scissor)
                     gpu.state.blend_set(prev_blend)
-                self._last_vertex_bytes = self._context.get_raw_vertex_bytes()
                 self._last_frame_sig = self._current_frame_signature()
                 self._needs_update = False
 
-            # Composite resolved quad onto integer-snapped screen pixels (1 draw call)
+            # Composite resolved quad onto integer-snapped screen pixels (1 cached unit-quad draw call)
             x0 = float(int(round(origin_x + self.x)))
             y1 = float(int(round(origin_y + getattr(self, "parent_height", doc_h) - self.y)))
-            x1 = x0 + float(doc_w)
             y0 = y1 - float(doc_h)
 
-            pos = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
-            uvs = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
-
             blit_shader = self.get_blit_shader()
-            blit_batch = batch_for_shader(
-                blit_shader,
-                'TRIS',
-                {"pos": pos, "texCoord": uvs},
-                indices=[(0, 1, 2), (0, 2, 3)],
-            )
+            blit_batch = self.get_blit_unit_batch()
 
             gpu.state.blend_set('ALPHA_PREMULT')
             blit_shader.bind()
-            mvp = gpu.matrix.get_projection_matrix() @ gpu.matrix.get_model_view_matrix()
+            quad_xform = mathutils.Matrix((
+                (float(doc_w), 0.0, 0.0, x0),
+                (0.0, float(doc_h), 0.0, y0),
+                (0.0, 0.0, 1.0, 0.0),
+                (0.0, 0.0, 0.0, 1.0),
+            ))
+            mvp = gpu.matrix.get_projection_matrix() @ gpu.matrix.get_model_view_matrix() @ quad_xform
             blit_shader.uniform_float("ModelViewProjectionMatrix", mvp)
             blit_shader.uniform_float("texelSize", (1.0 / float(offscreen_tex.width), 1.0 / float(offscreen_tex.height)))
             blit_shader.uniform_int("ssaaScale", int(self._effective_scale))

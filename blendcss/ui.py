@@ -2033,6 +2033,7 @@ class UINode(ElementHandle, _ContainerMixin):
         self._text = text
         self._raw_inner = bool(raw_inner)
         self._renderer = renderer
+        self._rendered_cache = None
         self.children = []
         self._binding = None
 
@@ -2091,7 +2092,9 @@ class UINode(ElementHandle, _ContainerMixin):
 
     def render_html(self) -> str:
         if self._renderer is not None:
-            return self._renderer(self)
+            if self._rendered_cache is None:
+                self._rendered_cache = self._renderer(self)
+            return self._rendered_cache
 
         attr_parts = [f'id="{_html_mod.escape(self.id, quote=True)}"'] if self.id else []
         if self._cls:

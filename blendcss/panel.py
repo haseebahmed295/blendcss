@@ -122,6 +122,16 @@ class Panel:
         """Optional Blender poll check; override in subclasses to conditionally show the panel."""
         return True
 
+    def sync_key(self, context):
+        """Optional fast-path key for immediate-mode `draw(ui, context)` panels.
+
+        Return any hashable value (e.g. a tuple of state affecting labels/structure).
+        When the returned key equals the previous frame's key (and is not `None`),
+        BlendCSS skips rebuilding `UIBuilder` while reactive bindings (`ui.number`,
+        `ui.toggle`, `ui.choice`, `ui.tabs`) continue updating at native speed.
+        """
+        return None
+
     def draw(self, ui: UIBuilder, context):
         """Immediate-mode UI builder called on redraws (like `bpy.types.Panel.draw`).
 
@@ -252,6 +262,12 @@ class Panel:
             or getattr(self._doc, "_active_specialty_drag", None) is not None
         ):
             return
+
+        # Optional fast-path: skip rebuilding UIBuilder when subclass sync_key(context) is unchanged
+        cur_sync_key = self.sync_key(context)
+        if cur_sync_key is not None and self._ui_builder is not None and cur_sync_key == getattr(self, "_last_sync_key", None):
+            return
+        self._last_sync_key = cur_sync_key
 
         new_builder = UIBuilder()
         self.draw(new_builder, context)

@@ -623,6 +623,11 @@ class NodeEditorToolsPanel(blendcss.Panel):
         super().__init__(*args, **kwargs)
         self.state = {"auto_layout": True, "grid_snap": 20.0}
 
+    def sync_key(self, context):
+        space = getattr(context, "space_data", None)
+        tree = getattr(space, "edit_tree", None) if space else None
+        return (tree.name if tree else None, len(tree.nodes) if tree else 0)
+
     def draw(self, ui, context):
         space = getattr(context, "space_data", None)
         tree = getattr(space, "edit_tree", None) if space else None
@@ -656,6 +661,11 @@ class ImageEditorToolsPanel(blendcss.Panel):
         super().__init__(*args, **kwargs)
         self.state = {"exposure": 0.0, "show_alpha": False}
 
+    def sync_key(self, context):
+        space = getattr(context, "space_data", None)
+        img = getattr(space, "image", None) if space else None
+        return (img.name, tuple(img.size)) if img else ("", (0, 0))
+
     def draw(self, ui, context):
         space = getattr(context, "space_data", None)
         img = getattr(space, "image", None) if space else None
@@ -682,6 +692,10 @@ class PropertiesScenePanel(blendcss.Panel):
     min_height = 160
 
     css = NodeEditorToolsPanel.css
+
+    def sync_key(self, context):
+        scene = getattr(context, "scene", None)
+        return (scene.name, len(scene.objects)) if scene else ("", 0)
 
     def draw(self, ui, context):
         scene = getattr(context, "scene", None)
