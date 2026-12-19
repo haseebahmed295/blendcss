@@ -28,6 +28,12 @@ from .specialty import (
     ReorderListBinding,
 )
 from .css_shaders import CssEffectsState
+from .css_grid import (
+    preprocess_grid_css,
+    prepare_grid_html,
+    apply_grid_layouts,
+)
+from .css_anim import preprocess_animations_and_transitions
 from .theme import BlenderTheme
 from ..core.rmlui_bridge import (
     HAS_RMLUI,
@@ -242,6 +248,16 @@ class UICssDocument(UIElement):
         # Blender Specialty GPU Widgets (ColorPicker, CurveEditor, ColorRamp, ReorderList)
         self._specialty_widgets = []
         self._active_specialty_drag = None
+
+        # Text Inputs, Dropdowns, CSS Grid & Animations state
+        self._text_input_bindings = {}
+        self._dropdown_bindings = {}
+        self._active_dropdown = None
+        self._grid_plans = []
+        self._has_animations = False
+        self._has_transitions = False
+        self._max_transition_dur = 0.0
+        self._anim_until = 0.0
 
         self._last_vertex_bytes = b""
         self._last_frame_sig = None
@@ -658,8 +674,9 @@ class UICssDocument(UIElement):
         convert_px: bool,
         declared_families: set = None,
         grid_rules_out: dict = None,
+        anim_info_out: dict = None,
     ) -> str:
-        """Normalizes fonts, @font-face, CSS Grid, font stacks, text-shadow, gradients, and px->dp units."""
+        """Normalizes fonts, @font-face, CSS Grid, animations/transitions, font stacks, text-shadow, gradients, and px->dp units."""
         if not css_text:
             return css_text
         families = declared_families if declared_families is not None else set()
@@ -669,6 +686,9 @@ class UICssDocument(UIElement):
         if grid_rules_out is not None and isinstance(g_rules, dict):
             grid_rules_out.setdefault("containers", []).extend(g_rules.get("containers", []))
             grid_rules_out.setdefault("items", []).extend(g_rules.get("items", []))
+        out, a_meta = preprocess_animations_and_transitions(out)
+        if anim_info_out is not None and isinstance(a_meta, dict):
+            anim_info_out.update(a_meta)
         out = cls._resolve_font_family_decls(out, families)
         out = cls._normalize_font_weight_decls(out)
         out = cls._normalize_text_shadow_decls(out)
@@ -945,18 +965,21 @@ class UICssDocument(UIElement):
         }
         """
         declared_families = set()
+        grid_rules = {}
+        anim_info = {}
         combined_css = self._preprocess_css(
             default_css + "\n" + (css_styles or "") + "\n" + utility_css,
             convert_px=self.hi_dpi,
             declared_families=declared_families,
             grid_rules_out=grid_rules,
+            anim_info_out=anim_info,
         )
+        self._apply_anim_metadata(anim_info)
         tagged_body, grid_plans = prepare_grid_html(rml_body, grid_rules)
         body_content = self._preprocess_rml(
             tagged_body,
             convert_px=self.hi_dpi,
             declared_families=declared_families,
-            anim_info_out=anim_info,
         )
         self._grid_plans = grid_plans
         if self.auto_height and not self._EXPLICIT_ROOT_ID_RE.search(body_content):

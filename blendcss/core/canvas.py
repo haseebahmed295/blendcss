@@ -21,7 +21,8 @@ class GpuCanvas:
         self.min_height = float(min_height)
         self.space_type = str(space_type or "VIEW_3D").strip().upper()
         if region_type is None:
-            self.region_type = "WINDOW" if self.space_type == "PROPERTIES" else "UI"
+            from .draw_utils import GpuDrawManager
+            self.region_type = GpuDrawManager.get_default_region_type(self.space_type)
         else:
             self.region_type = str(region_type).strip().upper()
         self.widgets = []

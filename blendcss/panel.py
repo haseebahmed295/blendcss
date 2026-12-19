@@ -379,12 +379,17 @@ class Panel:
 
 
 def _resolve_panel_space_region(cls):
+    from .core.draw_utils import GpuDrawManager, SPACE_TYPE_TO_CLASS_NAME
+
     sp = str(getattr(cls, "space_type", "VIEW_3D") or "VIEW_3D").strip().upper()
+    if sp not in SPACE_TYPE_TO_CLASS_NAME:
+        supported = ", ".join(sorted(SPACE_TYPE_TO_CLASS_NAME.keys()))
+        raise ValueError(f"Unsupported space_type {sp!r} on {cls.__name__}. Supported: {supported}")
     has_explicit_region = "region_type" in cls.__dict__
-    if sp == "PROPERTIES" and not has_explicit_region:
-        rg = "WINDOW"
+    if has_explicit_region and getattr(cls, "region_type", None):
+        rg = str(cls.region_type).strip().upper()
     else:
-        rg = str(getattr(cls, "region_type", "UI") or "UI").strip().upper()
+        rg = GpuDrawManager.get_default_region_type(sp)
     return (sp, rg)
 
 

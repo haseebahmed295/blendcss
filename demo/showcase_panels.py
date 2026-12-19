@@ -597,6 +597,104 @@ class ColorGradePanel(blendcss.Panel):
                 ui.button("Reset", icon="refresh", variant="ghost")
 
 
+class NodeEditorToolsPanel(blendcss.Panel):
+    """Multi-editor demo: BlendCSS N-Panel inside the Node Editor (Shader / Geometry / Compositor)."""
+    addon_id = "blendcss_showcase"
+    category = "BlendCSS Showcase"
+    label = "BlendCSS Node Tools"
+    space_type = "NODE_EDITOR"
+    region_type = "UI"
+    min_height = 220
+
+    css = """
+    .ed-card {
+        background-color: var(--bl-bg-card);
+        border: 1px var(--bl-border);
+        border-radius: 8px;
+        padding: 10px;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+    }
+    .ed-sub { font-size: 11px; color: var(--bl-text-muted); }
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.state = {"auto_layout": True, "grid_snap": 20.0}
+
+    def draw(self, ui, context):
+        space = getattr(context, "space_data", None)
+        tree = getattr(space, "edit_tree", None) if space else None
+        tree_name = tree.name if tree else "No Active Node Tree"
+        node_count = len(tree.nodes) if tree else 0
+
+        with ui.col(gap=8):
+            with ui.col(cls="ed-card"):
+                hdr = ui.row(justify="space-between", align="center")
+                hdr.heading("Node Editor", level=3)
+                hdr.badge("NODE_EDITOR", variant="accent")
+                ui.label(f"Tree: {tree_name} ({node_count} nodes)", cls="ed-sub")
+
+            with ui.col(cls="ed-card"):
+                ui.toggle("Auto-Arrange Nodes", bind=(self.state, "auto_layout"))
+                ui.number("Grid Snap", bind=(self.state, "grid_snap"), unit="px", precision=0, step=5)
+
+
+class ImageEditorToolsPanel(blendcss.Panel):
+    """Multi-editor demo: BlendCSS N-Panel inside the Image / UV Editor."""
+    addon_id = "blendcss_showcase"
+    category = "BlendCSS Showcase"
+    label = "BlendCSS Image Tools"
+    space_type = "IMAGE_EDITOR"
+    region_type = "UI"
+    min_height = 200
+
+    css = NodeEditorToolsPanel.css
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.state = {"exposure": 0.0, "show_alpha": False}
+
+    def draw(self, ui, context):
+        space = getattr(context, "space_data", None)
+        img = getattr(space, "image", None) if space else None
+        img_label = f"{img.name} ({img.size[0]}x{img.size[1]})" if img else "No Active Image"
+
+        with ui.col(gap=8):
+            with ui.col(cls="ed-card"):
+                hdr = ui.row(justify="space-between", align="center")
+                hdr.heading("Image / UV Editor", level=3)
+                hdr.badge("IMAGE_EDITOR", variant="accent")
+                ui.label(img_label, cls="ed-sub")
+
+            with ui.col(cls="ed-card"):
+                ui.number("Exposure", bind=(self.state, "exposure"), unit="EV", precision=2, step=0.1)
+                ui.toggle("Preview Alpha Channel", bind=(self.state, "show_alpha"))
+
+
+class PropertiesScenePanel(blendcss.Panel):
+    """Multi-editor demo: BlendCSS Panel inside the Properties Editor (Scene tab)."""
+    addon_id = "blendcss_showcase"
+    label = "BlendCSS Scene Info"
+    space_type = "PROPERTIES"
+    context = "scene"
+    min_height = 160
+
+    css = NodeEditorToolsPanel.css
+
+    def draw(self, ui, context):
+        scene = getattr(context, "scene", None)
+        scene_name = scene.name if scene else "Scene"
+        obj_count = len(scene.objects) if scene else 0
+
+        with ui.col(cls="ed-card"):
+            hdr = ui.row(justify="space-between", align="center")
+            hdr.heading(scene_name, level=3)
+            hdr.badge("PROPERTIES", variant="accent")
+            ui.label(f"Objects in scene: {obj_count}", cls="ed-sub")
+
+
 SHOWCASE_PANELS = [
     ("01_quick_object", QuickObjectPanel),
     ("02_material_studio", MaterialStudioPanel),
@@ -604,6 +702,9 @@ SHOWCASE_PANELS = [
     ("04_render_queue", RenderQueuePanel),
     ("05_asset_shelf", AssetShelfPanel),
     ("06_color_grade", ColorGradePanel),
+    ("07_node_editor", NodeEditorToolsPanel),
+    ("08_image_editor", ImageEditorToolsPanel),
+    ("09_properties_scene", PropertiesScenePanel),
 ]
 
 SHOWCASE_PANEL_CLASSES = tuple(cls for _slug, cls in SHOWCASE_PANELS)

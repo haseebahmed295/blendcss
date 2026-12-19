@@ -16,11 +16,44 @@ SPACE_TYPE_TO_CLASS_NAME = {
     "OUTLINER": "SpaceOutliner",
     "FILE_BROWSER": "SpaceFileBrowser",
     "SPREADSHEET": "SpaceSpreadsheet",
+    "CONSOLE": "SpaceConsole",
+    "INFO": "SpaceInfo",
+    "PREFERENCES": "SpacePreferences",
+}
+
+# Spaces whose panels live in 'WINDOW' rather than an N-Panel 'UI' sidebar by default.
+WINDOW_DEFAULT_SPACES = frozenset({
+    "PROPERTIES",
+    "PREFERENCES",
+    "OUTLINER",
+    "INFO",
+    "CONSOLE",
+})
+
+# Hit-test z-order priority: overlapping chrome/sidebar regions should beat WINDOW.
+_REGION_HIT_PRIORITY = {
+    "HUD": 0,
+    "UI": 1,
+    "TOOLS": 2,
+    "TOOL_HEADER": 3,
+    "HEADER": 4,
+    "FOOTER": 5,
+    "NAVIGATION_BAR": 6,
+    "EXECUTE": 7,
+    "CHANNELS": 8,
+    "PREVIEW": 9,
+    "WINDOW": 10,
 }
 
 
 class GpuDrawManager:
     """Helper utilities for Blender editor spaces, regions, panels, and redraws."""
+
+    @staticmethod
+    def get_default_region_type(space_type: str) -> str:
+        """Returns the default region_type ('UI' or 'WINDOW') for a given Blender space_type."""
+        key = str(space_type or "VIEW_3D").strip().upper()
+        return "WINDOW" if key in WINDOW_DEFAULT_SPACES else "UI"
 
     @staticmethod
     def get_space_class(space_type: str):
@@ -29,7 +62,7 @@ class GpuDrawManager:
         cls_name = SPACE_TYPE_TO_CLASS_NAME.get(key)
         if cls_name and hasattr(bpy.types, cls_name):
             return getattr(bpy.types, cls_name)
-        return getattr(bpy.types, "SpaceView3D", None)
+        return None
 
     @staticmethod
     def iter_regions(space_type: str = "VIEW_3D", region_type: str = "UI"):
@@ -69,6 +102,8 @@ class GpuDrawManager:
         if not wm:
             return (None, None, None)
         windows = [window] if window is not None else list(wm.windows)
+        best = None
+        best_prio = 999
         for win in windows:
             if win is None or getattr(win, "screen", None) is None:
                 continue
@@ -82,8 +117,13 @@ class GpuDrawManager:
                         region.x <= mouse_x <= region.x + region.width
                         and region.y <= mouse_y <= region.y + region.height
                     ):
-                        return (win, area, region)
-        return (None, None, None)
+                        prio = _REGION_HIT_PRIORITY.get(region.type, 50)
+                        if prio < best_prio:
+                            best = (win, area, region)
+                            best_prio = prio
+                            if prio == 0:
+                                return best
+        return best if best is not None else (None, None, None)
 
     @staticmethod
     def get_3d_view_ui_region():

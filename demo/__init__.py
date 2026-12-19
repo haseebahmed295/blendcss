@@ -6,6 +6,9 @@ from .showcase_panels import (
     RenderQueuePanel,
     AssetShelfPanel,
     ColorGradePanel,
+    NodeEditorToolsPanel,
+    ImageEditorToolsPanel,
+    PropertiesScenePanel,
     SHOWCASE_PANELS,
     SHOWCASE_PANEL_CLASSES,
 )
@@ -18,6 +21,9 @@ __all__ = [
     "RenderQueuePanel",
     "AssetShelfPanel",
     "ColorGradePanel",
+    "NodeEditorToolsPanel",
+    "ImageEditorToolsPanel",
+    "PropertiesScenePanel",
     "SHOWCASE_PANELS",
     "SHOWCASE_PANEL_CLASSES",
 ]
