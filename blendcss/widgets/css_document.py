@@ -253,11 +253,18 @@ class UICssDocument(UIElement):
         self._text_input_bindings = {}
         self._dropdown_bindings = {}
         self._active_dropdown = None
+        self._pending_text_input_binding = None
+        self._text_edit_binding = None
+        self._text_edit_buffer = ""
+        self._text_edit_cursor = 0
+        self._text_edit_sel_anchor = None
+        self._caret_visible = True
         self._grid_plans = []
+        self._grid_last_width = -1
         self._has_animations = False
         self._has_transitions = False
         self._max_transition_dur = 0.0
-        self._anim_until = 0.0
+        self._anim_active_until = 0.0
 
         self._last_vertex_bytes = b""
         self._last_frame_sig = None
