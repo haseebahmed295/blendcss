@@ -914,6 +914,17 @@ class CssEffectsState:
         creat_sh = get_creation_shader()
         clip_sh = get_clip_mask_shader()
 
+        # Tier 3: Upload ONE shared VBO/IBO for the entire document when GPUBatch.draw_range is available,
+        # eliminating all per-command batch_for_shader() GPU allocations and NumPy slices.
+        shared_main_batch = None
+        if hasattr(gpu.types.GPUBatch, "draw_range") and len(pos_all) > 0 and len(ind_arr) > 0:
+            shared_main_batch = batch_for_shader(
+                main_sh,
+                'TRIS',
+                {"pos": pos_all, "texCoord": uv_all, "color": col_all},
+                indices=ind_arr,
+            )
+
         for cmd in commands:
             ctype = cmd['type']
 
@@ -1002,41 +1013,63 @@ class CssEffectsState:
                     continue
                 idx_off = cmd['index_offset']
                 num_idx = cmd['num_indices']
-                tri_ind = ind_arr[idx_off // 3 : (idx_off + num_idx) // 3]
-                if len(tri_ind) == 0:
+                if num_idx <= 0:
                     continue
-                lo = int(tri_ind.min())
-                hi = int(tri_ind.max()) + 1
-                local_ind = np.ascontiguousarray(tri_ind - lo, dtype=np.int32)
-                batch_gpu = batch_for_shader(
-                    main_sh, 'TRIS',
-                    {
-                        "pos": np.ascontiguousarray(pos_all[lo:hi], dtype=np.float32),
-                        "texCoord": np.ascontiguousarray(uv_all[lo:hi], dtype=np.float32),
-                        "color": np.ascontiguousarray(col_all[lo:hi], dtype=np.float32),
-                    },
-                    indices=local_ind,
-                )
                 l_fb, _ = self.get_layer(active_layer, base_fb, base_tex)
                 use_clip = bool(cmd['clip_mask_enabled'] and self._clip is not None)
                 mask_tex = self._clip[1] if use_clip else dummy_r8
-                with l_fb.bind():
-                    gpu.state.viewport_set(0, 0, target_w, target_h)
-                    if cmd['scissor_enabled']:
-                        gpu.state.scissor_test_set(True)
-                        gpu.state.scissor_set(*_rml_scissor_to_gl(True, cmd['scissor'], doc_w, doc_h, target_w, target_h))
-                    else:
+
+                if shared_main_batch is not None:
+                    with l_fb.bind():
+                        gpu.state.viewport_set(0, 0, target_w, target_h)
+                        if cmd['scissor_enabled']:
+                            gpu.state.scissor_test_set(True)
+                            gpu.state.scissor_set(*_rml_scissor_to_gl(True, cmd['scissor'], doc_w, doc_h, target_w, target_h))
+                        else:
+                            gpu.state.scissor_test_set(False)
+                        gpu.state.blend_set('ALPHA_PREMULT')
+                        main_sh.bind()
+                        main_sh.uniform_float("ModelViewProjectionMatrix", ortho_mvp)
+                        main_sh.uniform_int("useTexture", 1 if tex_handle != 0 else 0)
+                        main_sh.uniform_int("useClipMask", 1 if use_clip else 0)
+                        main_sh.uniform_float("invTargetSize", (inv_tx, inv_ty))
+                        main_sh.uniform_sampler("image", textures_dict[tex_handle] if tex_handle != 0 else dummy_tex)
+                        main_sh.uniform_sampler("clipMask", mask_tex)
+                        shared_main_batch.draw_range(main_sh, elem_start=idx_off, elem_count=num_idx)
                         gpu.state.scissor_test_set(False)
-                    gpu.state.blend_set('ALPHA_PREMULT')
-                    main_sh.bind()
-                    main_sh.uniform_float("ModelViewProjectionMatrix", ortho_mvp)
-                    main_sh.uniform_int("useTexture", 1 if tex_handle != 0 else 0)
-                    main_sh.uniform_int("useClipMask", 1 if use_clip else 0)
-                    main_sh.uniform_float("invTargetSize", (inv_tx, inv_ty))
-                    main_sh.uniform_sampler("image", textures_dict[tex_handle] if tex_handle != 0 else dummy_tex)
-                    main_sh.uniform_sampler("clipMask", mask_tex)
-                    batch_gpu.draw(main_sh)
-                    gpu.state.scissor_test_set(False)
+                else:
+                    tri_ind = ind_arr[idx_off // 3 : (idx_off + num_idx) // 3]
+                    if len(tri_ind) == 0:
+                        continue
+                    lo = int(tri_ind.min())
+                    hi = int(tri_ind.max()) + 1
+                    local_ind = np.ascontiguousarray(tri_ind - lo, dtype=np.int32)
+                    batch_gpu = batch_for_shader(
+                        main_sh, 'TRIS',
+                        {
+                            "pos": np.ascontiguousarray(pos_all[lo:hi], dtype=np.float32),
+                            "texCoord": np.ascontiguousarray(uv_all[lo:hi], dtype=np.float32),
+                            "color": np.ascontiguousarray(col_all[lo:hi], dtype=np.float32),
+                        },
+                        indices=local_ind,
+                    )
+                    with l_fb.bind():
+                        gpu.state.viewport_set(0, 0, target_w, target_h)
+                        if cmd['scissor_enabled']:
+                            gpu.state.scissor_test_set(True)
+                            gpu.state.scissor_set(*_rml_scissor_to_gl(True, cmd['scissor'], doc_w, doc_h, target_w, target_h))
+                        else:
+                            gpu.state.scissor_test_set(False)
+                        gpu.state.blend_set('ALPHA_PREMULT')
+                        main_sh.bind()
+                        main_sh.uniform_float("ModelViewProjectionMatrix", ortho_mvp)
+                        main_sh.uniform_int("useTexture", 1 if tex_handle != 0 else 0)
+                        main_sh.uniform_int("useClipMask", 1 if use_clip else 0)
+                        main_sh.uniform_float("invTargetSize", (inv_tx, inv_ty))
+                        main_sh.uniform_sampler("image", textures_dict[tex_handle] if tex_handle != 0 else dummy_tex)
+                        main_sh.uniform_sampler("clipMask", mask_tex)
+                        batch_gpu.draw(main_sh)
+                        gpu.state.scissor_test_set(False)
 
             elif ctype == CMD_DRAW_SHADER:
                 sdict = cmd['shader']

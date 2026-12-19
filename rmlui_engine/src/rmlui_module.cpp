@@ -252,6 +252,12 @@ public:
         return flat;
     }
 
+    py::bytes get_raw_index_bytes() const {
+        if (!g_render_interface) return py::bytes("");
+        const auto& inds = g_render_interface->GetIndices();
+        return py::bytes(reinterpret_cast<const char*>(inds.data()), inds.size() * sizeof(uint32_t));
+    }
+
     std::vector<uint32_t> get_indices() const {
         if (!g_render_interface) return {};
         return g_render_interface->GetIndices();
@@ -660,6 +666,7 @@ PYBIND11_MODULE(rmlui_engine, m) {
         .def("update", &ContextWrapper::update)
         .def("render", &ContextWrapper::render)
         .def("get_raw_vertex_bytes", &ContextWrapper::get_raw_vertex_bytes)
+        .def("get_raw_index_bytes", &ContextWrapper::get_raw_index_bytes)
         .def("get_vertices_flat", &ContextWrapper::get_vertices_flat)
         .def("get_indices", &ContextWrapper::get_indices)
         .def("get_batches", &ContextWrapper::get_batches)

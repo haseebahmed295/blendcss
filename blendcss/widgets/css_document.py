@@ -27,6 +27,7 @@ from .specialty import (
     ColorRampBinding,
     ReorderListBinding,
 )
+from .dropdown import DropdownOverlay
 from .css_shaders import CssEffectsState
 from .css_grid import (
     preprocess_grid_css,
@@ -1653,10 +1654,111 @@ class UICssDocument(UIElement):
         self._specialty_widgets.append(b)
         return b
 
+    def bind_text_input(
+        self,
+        element_id: str,
+        target,
+        prop_name: str,
+        *,
+        hit_id: str = None,
+        multiline: bool = False,
+        placeholder: str = "",
+        max_length: int = None,
+        read_only: bool = False,
+        on_change=None,
+        on_commit=None,
+    ) -> TextInputBinding:
+        """Binds an editable single-line or multiline text field to an object/RNA/dict string property."""
+        b = TextInputBinding(
+            element_id=element_id,
+            target=target,
+            prop_name=prop_name,
+            hit_id=hit_id,
+            multiline=multiline,
+            placeholder=placeholder,
+            max_length=max_length,
+            read_only=read_only,
+            on_change=on_change,
+            on_commit=on_commit,
+        )
+        self._text_input_bindings[element_id] = b
+        cur = b.get_value()
+        b._cached_val = cur
+        self._render_text_input_idle(b, cur)
+
+        target_hit_id = hit_id or element_id
+        def _on_ti_mousedown():
+            if self._text_input_bindings.get(element_id) is b and not b.read_only:
+                self._pending_text_input_binding = b
+        self.on(target_hit_id, "mousedown", _on_ti_mousedown)
+        return b
+
+    def bind_dropdown(
+        self,
+        element_id: str,
+        items,
+        target,
+        prop_name: str,
+        *,
+        value_el_id: str = None,
+        placeholder: str = "Select...",
+        searchable: bool = False,
+        max_visible: int = 8,
+        on_change=None,
+    ) -> DropdownBinding:
+        """Binds a dropdown trigger element to an unclipped floating select menu."""
+        b = DropdownBinding(
+            element_id=element_id,
+            items=items,
+            target=target,
+            prop_name=prop_name,
+            value_el_id=value_el_id,
+            placeholder=placeholder,
+            searchable=searchable,
+            max_visible=max_visible,
+            on_change=on_change,
+        )
+        self._dropdown_bindings[element_id] = b
+        self._reactive_bindings.append(b)
+        cur = b.get_value()
+        b._cached_val = cur
+        self.set_text(b.value_el_id, b.get_display_label(cur))
+
+        def _on_dd_click():
+            if self._active_dropdown is not None and self._active_dropdown.binding is b:
+                self.close_dropdown()
+            else:
+                self.open_dropdown(b)
+        self.on(element_id, "click", _on_dd_click)
+        return b
+
+    def open_dropdown(self, binding: DropdownBinding):
+        """Opens the floating overlay menu for a bound dropdown widget."""
+        if self._edit_binding:
+            self._commit_inline_edit()
+        if self._text_edit_binding:
+            self._commit_text_edit()
+        self._active_dropdown = DropdownOverlay(self, binding)
+        self.is_focused = True
+        self.add_class(binding.element_id, "is-open")
+        self.tag_update()
+
+    def close_dropdown(self):
+        """Closes any open floating dropdown menu."""
+        if self._active_dropdown is not None:
+            eid = self._active_dropdown.binding.element_id
+            self._active_dropdown = None
+            self.remove_class(eid, "is-open")
+            self.is_focused = False
+            self.tag_update()
+
     def unbind_all(self):
-        """Clears all registered numeric, specialty, and reactive DOM bindings."""
+        """Clears all registered numeric, text, dropdown, specialty, and reactive DOM bindings."""
         self.bindings.clear()
         self._reactive_bindings.clear()
+        self._text_input_bindings.clear()
+        self._dropdown_bindings.clear()
+        self._active_dropdown = None
         self._specialty_widgets.clear()
         self._active_specialty_drag = None
 
@@ -2539,23 +2641,34 @@ class UICssDocument(UIElement):
         col_all = np.ascontiguousarray(raw_arr[:, 4:8], dtype=np.float32)
         return pos_all, uv_all, col_all, raw_bytes
 
+    def _extract_index_array(self):
+        """Zero-copy unpack of RmlUi index buffer via get_raw_index_bytes() (fallback to get_indices())."""
+        if hasattr(self._context, "get_raw_index_bytes"):
+            raw_idx = self._context.get_raw_index_bytes()
+            if raw_idx and (len(raw_idx) % 12 == 0):
+                return np.frombuffer(raw_idx, dtype=np.int32).reshape(-1, 3)
+            return None
+        indices = self._context.get_indices()
+        if not indices:
+            return None
+        return np.asarray(indices, dtype=np.int32).reshape(-1, 3)
+
     def _render_to_offscreen(self, offscreen_fb, offscreen_tex, doc_w: int, doc_h: int):
         """Renders all RmlUi commands (geometry, shaders, layers, shadows, blurs) into offscreen buffer."""
         self._context.update()
         self._context.render()
         self._sync_textures()
 
-        indices = self._context.get_indices()
+        ind_arr = self._extract_index_array()
         commands = self._context.get_render_commands() if hasattr(self._context, "get_render_commands") else None
 
         target_w = offscreen_tex.width
         target_h = offscreen_tex.height
 
         if commands is not None:
-            pos_all, uv_all, col_all, raw_bytes = self._extract_vertex_arrays(doc_h) if (commands and indices) else (None, None, None, b"")
+            pos_all, uv_all, col_all, raw_bytes = self._extract_vertex_arrays(doc_h) if (commands and ind_arr is not None) else (None, None, None, b"")
             self._last_vertex_bytes = raw_bytes
-            if commands and pos_all is not None and indices:
-                ind_arr = np.asarray(indices, dtype=np.int32).reshape(-1, 3)
+            if commands and pos_all is not None and ind_arr is not None:
 
                 sx = 2.0 / float(doc_w)
                 sy = 2.0 / float(doc_h)
@@ -2596,10 +2709,9 @@ class UICssDocument(UIElement):
             offscreen_fb.clear(color=(0.0, 0.0, 0.0, 0.0))
             gpu.state.blend_set('ALPHA_PREMULT')
 
-            pos_all, uv_all, col_all, raw_bytes = self._extract_vertex_arrays(doc_h) if (batches and indices) else (None, None, None, b"")
+            pos_all, uv_all, col_all, raw_bytes = self._extract_vertex_arrays(doc_h) if (batches and ind_arr is not None) else (None, None, None, b"")
             self._last_vertex_bytes = raw_bytes
-            if batches and pos_all is not None and indices:
-                ind_arr = np.asarray(indices, dtype=np.int32).reshape(-1, 3)
+            if batches and pos_all is not None and ind_arr is not None:
 
                 sx = 2.0 / float(doc_w)
                 sy = 2.0 / float(doc_h)
