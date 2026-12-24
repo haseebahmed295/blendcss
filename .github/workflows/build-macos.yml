@@ -46,9 +46,9 @@ jobs:
             git clone --depth 1 https://gitlab.freedesktop.org/freetype/freetype.git rmlui_engine/freetype
           fi
 
-      - name: Sparse-checkout Blender DNA headers
+      - name: Sparse-checkout Blender DNA headers (v5.1.2)
         run: |
-          git clone --depth 1 --filter=blob:none --sparse https://projects.blender.org/blender/blender.git /tmp/blender-headers
+          git clone --depth 1 --branch v5.1.2 --filter=blob:none --sparse https://projects.blender.org/blender/blender.git /tmp/blender-headers
           cd /tmp/blender-headers
           git sparse-checkout set source/blender/makesdna intern/guardedalloc source/blender/blenlib
 
@@ -70,7 +70,13 @@ jobs:
           BLENDER_SOURCE_DIR: /tmp/blender-headers
         run: |
           cd cpp_bind/Cpp_compile
-          python setup.py build_ext --inplace
+          if ! python setup.py build_ext --inplace > /tmp/my_engine.log 2>&1; then
+            cat /tmp/my_engine.log
+            ERR_SUMMARY=$(tail -n 15 /tmp/my_engine.log | tr '\n' ' ')
+            echo "::error::my_engine build failed: ${ERR_SUMMARY}"
+            exit 1
+          fi
+          cat /tmp/my_engine.log
           cp -v my_engine*.so ../../blendcss/binaries/
 
       - name: Verify macOS arm64 binaries
