@@ -1,0 +1,88 @@
+name: Build macOS ARM64 Binaries
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "rmlui_engine/**"
+      - "cpp_bind/Cpp_compile/**"
+      - ".github/workflows/build-macos.yml"
+
+jobs:
+  build-macos-arm64:
+    name: macOS arm64 (Python ${{ matrix.python-version }})
+    runs-on: macos-14
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
+
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      ARCHFLAGS: "-arch arm64"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          architecture: arm64
+
+      - name: Install build tools
+        run: |
+          brew install ninja
+          python -m pip install --upgrade pip setuptools pybind11
+
+      - name: Clone RmlUi and FreeType
+        run: |
+          if [ ! -d "rmlui_engine/rmlui/Include" ]; then
+            git clone --depth 1 https://github.com/mikke89/RmlUi.git rmlui_engine/rmlui
+          fi
+          if [ ! -d "rmlui_engine/freetype/include" ]; then
+            git clone --depth 1 https://gitlab.freedesktop.org/freetype/freetype.git rmlui_engine/freetype
+          fi
+
+      - name: Sparse-checkout Blender DNA headers
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://projects.blender.org/blender/blender.git /tmp/blender-headers
+          cd /tmp/blender-headers
+          git sparse-checkout set source/blender/makesdna intern/guardedalloc source/blender/blenlib
+
+      - name: Build rmlui_engine
+        run: |
+          PY_BIN="$(which python)"
+          cmake -B /tmp/build_rmlui -S rmlui_engine -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DPython_EXECUTABLE="${PY_BIN}" \
+            -DPYTHON_EXECUTABLE="${PY_BIN}"
+          cmake --build /tmp/build_rmlui --target rmlui_engine -j"$(sysctl -n hw.ncpu)"
+
+      - name: Build my_engine
+        env:
+          BLENDER_SOURCE_DIR: /tmp/blender-headers
+        run: |
+          cd cpp_bind/Cpp_compile
+          python setup.py build_ext --inplace
+          cp -v my_engine*.so ../../blendcss/binaries/
+
+      - name: Verify macOS arm64 binaries
+        run: |
+          ls -lh blendcss/binaries/*darwin*.so
+          file blendcss/binaries/*darwin*.so
+          otool -L blendcss/binaries/*darwin*.so
+          PYTHONPATH="$PWD/blendcss/binaries" python -c "import rmlui_engine, my_engine; print('Successfully imported rmlui_engine and my_engine!')"
+
+      - name: Upload macOS arm64 binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: blendcss-macos-arm64-py${{ matrix.python-version }}
+          path: blendcss/binaries/*darwin*.so
+          if-no-files-found: error
