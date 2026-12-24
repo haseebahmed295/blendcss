@@ -5,6 +5,9 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
 #else
 #include <sys/uio.h>
 #include <unistd.h>
@@ -24,6 +27,16 @@ bool safe_mem_read(const void* target_address, void* local_buffer, size_t size) 
 #ifdef _WIN32
     SIZE_T bytes_read = 0;
     return (ReadProcessMemory(GetCurrentProcess(), target_address, local_buffer, size, &bytes_read) && bytes_read == size);
+#elif defined(__APPLE__)
+    mach_vm_size_t out_size = 0;
+    kern_return_t kr = mach_vm_read_overwrite(
+        mach_task_self(),
+        reinterpret_cast<mach_vm_address_t>(target_address),
+        static_cast<mach_vm_size_t>(size),
+        reinterpret_cast<mach_vm_address_t>(local_buffer),
+        &out_size
+    );
+    return (kr == KERN_SUCCESS && out_size == static_cast<mach_vm_size_t>(size));
 #else
     struct iovec local_iov { local_buffer, size };
     struct iovec remote_iov { const_cast<void*>(target_address), size };
